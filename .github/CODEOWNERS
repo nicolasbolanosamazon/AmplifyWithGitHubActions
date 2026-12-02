@@ -1,0 +1,6 @@
+# Propietarios de código. El ruleset de la rama principal exige su revisión (Require review from Code Owners).
+# En el repositorio del cliente, sustituir por los equipos responsables (por ejemplo @<GITHUB_ORG>/plataforma).
+*            @nicolasbolanosamazon
+/.github/    @nicolasbolanosamazon
+/infra/      @nicolasbolanosamazon
+/scripts/    @nicolasbolanosamazon

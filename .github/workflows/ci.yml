@@ -1,0 +1,229 @@
+# Workflow orquestador: validación, escaneos de seguridad, compilación y despliegue.
+# - Pull requests: install, unit-test, npm-audit, codeql, dependency-review, security-gate,
+#   repo-hygiene y build. Nunca despliega.
+# - Push a main o workflow_dispatch sobre main: además deploy-test y deploy-prod (con aprobación).
+# Todas las acciones se fijan por SHA de 40 caracteres; Dependabot las mantiene al día.
+# Ningún paso imprime el entorno ni usa modo de depuración.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.4'
+          cache: npm
+      - run: npm ci
+
+  unit-test:
+    needs: install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.4'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  npm-audit:
+    needs: install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.4'
+          cache: npm
+      # El resultado se registra aquí y se evalúa en security-gate contra el Umbral_Severidad.
+      - name: npm audit
+        run: |
+          npm audit --audit-level=high || echo "npm audit informó hallazgos; security-gate los evalúa"
+          npm audit --audit-level=high --json > npm-audit.json || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-audit-report
+          path: npm-audit.json
+          retention-days: 7
+          if-no-files-found: error
+
+  codeql:
+    needs: install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: javascript-typescript
+      - uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:javascript-typescript
+          output: codeql-results
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-sarif
+          path: codeql-results/*.sarif
+          retention-days: 7
+          if-no-files-found: error
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    needs: install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  security-gate:
+    needs: [npm-audit, codeql, dependency-review]
+    # dependency-review solo corre en pull requests; en push queda omitido y no bloquea.
+    if: >-
+      !cancelled() &&
+      needs.npm-audit.result == 'success' &&
+      needs.codeql.result == 'success' &&
+      (needs.dependency-review.result == 'success' || needs.dependency-review.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.4'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-audit-report
+          path: reports
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: codeql-sarif
+          path: reports/codeql
+      - name: Gating por severidad
+        run: |
+          sarif="$(find reports/codeql -name '*.sarif' | head -n 1)"
+          node scripts/check-severity.mjs --threshold=high --npm-audit=reports/npm-audit.json "--sarif=${sarif}"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  repo-hygiene:
+    needs: install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.4'
+      - name: Verificacion_Higiene de los archivos versionados
+        run: node scripts/repo-hygiene.mjs --tracked
+
+  build:
+    needs: [unit-test, security-gate, repo-hygiene]
+    if: >-
+      !cancelled() &&
+      needs.unit-test.result == 'success' &&
+      needs.security-gate.result == 'success' &&
+      needs.repo-hygiene.result == 'success'
+    # Sin environment: este job no recibe secrets.* ni vars.*.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.4'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+        env:
+          VITE_COMMIT_SHA: ${{ github.sha }}
+      - name: Verificacion_Higiene de dist
+        run: node scripts/repo-hygiene.mjs --dist dist
+      - name: Empaquetar el Artefacto_Estatico
+        run: |
+          (cd dist && zip -qr ../artifact.zip .)
+          sha256sum artifact.zip > artifact.zip.sha256
+          cat artifact.zip.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: static-artifact
+          path: |
+            artifact.zip
+            artifact.zip.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  deploy-test:
+    needs: build
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      id-token: write
+      contents: read
+    concurrency:
+      group: deploy-test
+      cancel-in-progress: false
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: test
+    # Sin "secrets": los secrets de Environment los lee el job interno de deploy.yml, que declara el environment.
+
+  deploy-prod:
+    needs: [deploy-test, build]
+    if: >-
+      !cancelled() && needs.deploy-test.result == 'success' && needs.build.result == 'success' &&
+      github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      id-token: write
+      contents: read
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production

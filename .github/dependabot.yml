@@ -1,0 +1,22 @@
+# Actualizaciones programadas de dependencias. Las propuestas se validan con ci.yml antes de fusionarse.
+# El ecosistema github-actions mantiene al día las acciones fijadas por SHA (actualiza SHA y comentario).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      dependencias-de-desarrollo:
+        dependency-type: development
+    labels: [dependencies]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies, github-actions]

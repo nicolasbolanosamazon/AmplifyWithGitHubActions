@@ -4,7 +4,7 @@
   "private": true,
   "description": "Prueba de concepto: despliegue estático de React + Vite en AWS Amplify Hosting desde GitHub Actions con OIDC. Contenido sintético.",
   "type": "module",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "engines": {
     "node": ">=22.12.0"
   },
