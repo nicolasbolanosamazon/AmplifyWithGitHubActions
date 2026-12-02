@@ -1,0 +1,21 @@
+{
+  "EnvironmentName": "test",
+  "GitHubOrg": "<GITHUB_ORG>",
+  "GitHubRepo": "<GITHUB_REPO>",
+  "GitHubRepositoryOwnerId": "<GITHUB_REPOSITORY_OWNER_ID>",
+  "GitHubRepositoryId": "<GITHUB_REPOSITORY_ID>",
+  "GitHubEnvironmentName": "test",
+  "GitHubProtectedRef": "refs/heads/main",
+  "MaxSessionDurationSeconds": "3600",
+  "WafRuleActionMode": "COUNT",
+  "WafRateLimitThreshold": "2000",
+  "WafRateLimitWindowSeconds": "300",
+  "WafLogRetentionDays": "30",
+  "BlockedRequestsAlarmThreshold": "100",
+  "BlockedRequestsAlarmPeriodSeconds": "300",
+  "RoleAnomalyAlarmThreshold": "5",
+  "RoleAnomalyAlarmPeriodSeconds": "300",
+  "NotificationEmails": "<NOTIFICATION_EMAIL>",
+  "ProjectTag": "github-amplify-poc",
+  "EnvironmentTag": "test"
+}

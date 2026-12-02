@@ -1,0 +1,148 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Trail_Auditoria de la prueba de concepto: eventos de administración (incluidos
+  sts:AssumeRoleWithWebIdentity y las acciones de Amplify) entregados a un bucket S3 cifrado
+  con validación de integridad y a un grupo de CloudWatch Logs que usan las alarmas de
+  environment.yaml. Se despliega una vez por cuenta, después de oidc-provider.yaml y antes
+  de environment.yaml. Ningún identificador de cuenta se escribe en esta plantilla.
+
+Parameters:
+  CloudTrailRetentionDays:
+    Type: Number
+    Default: 365
+    Description: Días de retención de los archivos del trail en S3 y de los eventos en CloudWatch Logs.
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653]
+
+Resources:
+  TrailBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      # Sin BucketName: CloudFormation genera el nombre en el despliegue.
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: retencion-trail
+            Status: Enabled
+            ExpirationInDays: !Ref CloudTrailRetentionDays
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+      Tags:
+        - Key: project
+          Value: github-amplify-poc
+
+  TrailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TrailBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AWSCloudTrailAclCheck
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt TrailBucket.Arn
+            Condition:
+              StringEquals:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/gh-amplify-poc-trail'
+          - Sid: AWSCloudTrailWrite
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub '${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*'
+            Condition:
+              StringEquals:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/gh-amplify-poc-trail'
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt TrailBucket.Arn
+              - !Sub '${TrailBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  TrailLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      # Sin LogGroupName: CloudFormation genera el nombre (salida CloudTrailLogGroupName).
+      RetentionInDays: !Ref CloudTrailRetentionDays
+      Tags:
+        - Key: project
+          Value: github-amplify-poc
+
+  TrailDeliveryRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/gh-amplify-poc-trail'
+      Policies:
+        - PolicyName: entrega-cloudwatch-logs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub '${TrailLogGroup.Arn}'
+      Tags:
+        - Key: project
+          Value: github-amplify-poc
+
+  AuditTrail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: TrailBucketPolicy
+    Properties:
+      TrailName: gh-amplify-poc-trail
+      IsLogging: true
+      S3BucketName: !Ref TrailBucket
+      EnableLogFileValidation: true
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      CloudWatchLogsLogGroupArn: !GetAtt TrailLogGroup.Arn
+      CloudWatchLogsRoleArn: !GetAtt TrailDeliveryRole.Arn
+      EventSelectors:
+        - ReadWriteType: All
+          IncludeManagementEvents: true
+      Tags:
+        - Key: project
+          Value: github-amplify-poc
+
+Outputs:
+  CloudTrailLogGroupName:
+    Description: >-
+      Nombre del grupo de logs del trail. Copiar a CLOUDTRAIL_LOG_GROUP_NAME en .env.local
+      antes de desplegar environment.yaml. No se exporta.
+    Value: !Ref TrailLogGroup
+  TrailBucketName:
+    Description: Bucket con los archivos del trail (vaciarlo antes de eliminar el stack).
+    Value: !Ref TrailBucket

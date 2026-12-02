@@ -1,0 +1,21 @@
+{
+  "EnvironmentName": "production",
+  "GitHubOrg": "<GITHUB_ORG>",
+  "GitHubRepo": "<GITHUB_REPO>",
+  "GitHubRepositoryOwnerId": "<GITHUB_REPOSITORY_OWNER_ID>",
+  "GitHubRepositoryId": "<GITHUB_REPOSITORY_ID>",
+  "GitHubEnvironmentName": "production",
+  "GitHubProtectedRef": "refs/heads/main",
+  "MaxSessionDurationSeconds": "3600",
+  "WafRuleActionMode": "BLOCK",
+  "WafRateLimitThreshold": "1000",
+  "WafRateLimitWindowSeconds": "300",
+  "WafLogRetentionDays": "90",
+  "BlockedRequestsAlarmThreshold": "50",
+  "BlockedRequestsAlarmPeriodSeconds": "300",
+  "RoleAnomalyAlarmThreshold": "3",
+  "RoleAnomalyAlarmPeriodSeconds": "300",
+  "NotificationEmails": "<NOTIFICATION_EMAIL>",
+  "ProjectTag": "github-amplify-poc",
+  "EnvironmentTag": "production"
+}

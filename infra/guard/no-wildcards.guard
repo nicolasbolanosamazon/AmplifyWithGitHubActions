@@ -1,0 +1,23 @@
+# Las políticas de los roles IAM no usan comodín total en Action ni en Resource (Requirement 4.11).
+let iam_roles = Resources.*[ Type == 'AWS::IAM::Role' ]
+
+rule role_policies_without_wildcards when %iam_roles !empty {
+    %iam_roles.Properties.Policies[*].PolicyDocument.Statement[*] {
+        when Action is_string {
+            Action != '*'
+            <<La política de un rol usa Action "*">>
+        }
+        when Action is_list {
+            Action[*] != '*'
+            <<La política de un rol usa Action "*">>
+        }
+        when Resource is_string {
+            Resource != '*'
+            <<La política de un rol usa Resource "*">>
+        }
+        when Resource is_list {
+            Resource[*] != '*'
+            <<La política de un rol usa Resource "*">>
+        }
+    }
+}

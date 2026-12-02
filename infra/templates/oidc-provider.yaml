@@ -1,0 +1,60 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Proveedor OIDC de IAM para GitHub Actions (token.actions.githubusercontent.com).
+  Se despliega una sola vez por cuenta, antes de cloudtrail.yaml y environment.yaml.
+  Sin ThumbprintList: IAM valida el certificado con sus CA raíz de confianza.
+  Ningún identificador de cuenta se escribe en esta plantilla.
+
+Parameters:
+  ExistingOidcProviderArn:
+    Type: String
+    Default: ''
+    Description: >-
+      Opcional. ARN de un proveedor OIDC ya existente para token.actions.githubusercontent.com.
+      Vacío: se crea el proveedor. IAM admite un solo proveedor por URL de emisor en cada cuenta.
+    AllowedPattern: '^$|^arn:aws[a-z-]*:iam::[0-9]{12}:oidc-provider/token\.actions\.githubusercontent\.com$'
+    ConstraintDescription: Vacío o ARN de un proveedor OIDC de token.actions.githubusercontent.com.
+  GitHubIssuerUrl:
+    Type: String
+    Default: https://token.actions.githubusercontent.com
+    AllowedValues:
+      - https://token.actions.githubusercontent.com
+  GitHubAudience:
+    Type: String
+    Default: sts.amazonaws.com
+    AllowedValues:
+      - sts.amazonaws.com
+  ProjectTag:
+    Type: String
+    Default: github-amplify-poc
+    AllowedPattern: '^[A-Za-z0-9_.-]{1,64}$'
+
+Conditions:
+  CreateProvider: !Equals [!Ref ExistingOidcProviderArn, '']
+
+Resources:
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateProvider
+    Properties:
+      Url: !Ref GitHubIssuerUrl
+      ClientIdList:
+        - !Ref GitHubAudience
+      Tags:
+        - Key: project
+          Value: !Ref ProjectTag
+
+  # Recurso sin costo que garantiza que el stack tenga al menos un recurso
+  # cuando se reutiliza un proveedor existente.
+  Placeholder:
+    Type: AWS::CloudFormation::WaitConditionHandle
+
+Outputs:
+  OidcProviderArn:
+    Description: >-
+      ARN del proveedor OIDC. environment.yaml lo reconstruye con pseudo parámetros,
+      por lo que no se exporta.
+    Value: !If
+      - CreateProvider
+      - !Ref GitHubOidcProvider
+      - !Ref ExistingOidcProviderArn

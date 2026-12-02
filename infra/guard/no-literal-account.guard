@@ -1,0 +1,53 @@
+# Las plantillas no contienen identificadores de cuenta escritos (Requirements 7.14, 16.5).
+# La búsqueda de ARN con cuenta en cualquier línea la completa scripts/repo-hygiene.mjs (validate.sh).
+
+# 1) Parámetros identificadores: sin Default y con AllowedPattern.
+rule identifier_parameters_have_no_default when Parameters.GitHubOrg exists {
+    Parameters.GitHubOrg.Default not exists
+    Parameters.GitHubOrg.AllowedPattern exists
+    Parameters.GitHubRepo.Default not exists
+    Parameters.GitHubRepo.AllowedPattern exists
+    Parameters.GitHubRepositoryOwnerId.Default not exists
+    Parameters.GitHubRepositoryOwnerId.AllowedPattern exists
+    Parameters.GitHubRepositoryId.Default not exists
+    Parameters.GitHubRepositoryId.AllowedPattern exists
+    Parameters.NotificationEmails.Default not exists
+    Parameters.NotificationEmails.AllowedPattern exists
+    Parameters.CloudTrailLogGroupName.Default not exists
+    Parameters.CloudTrailLogGroupName.AllowedPattern exists
+    <<Un parámetro identificador declara Default o no declara AllowedPattern>>
+}
+
+# 2) El proveedor OIDC no fija ThumbprintList.
+let oidc_providers = Resources.*[ Type == 'AWS::IAM::OIDCProvider' ]
+rule oidc_without_thumbprint when %oidc_providers !empty {
+    %oidc_providers.Properties.ThumbprintList not exists
+    <<El proveedor OIDC no debe declarar ThumbprintList>>
+}
+
+# 3) Principales federados y ARN de recursos escritos como texto: sin ID de cuenta literal.
+let roles = Resources.*[ Type == 'AWS::IAM::Role' ]
+rule federated_principal_without_literal_account when %roles !empty {
+    %roles.Properties.AssumeRolePolicyDocument.Statement[*] {
+        when Principal.Federated is_string {
+            Principal.Federated != /[0-9]{12}/
+            <<El principal federado contiene un ID de cuenta literal>>
+        }
+    }
+    %roles.Properties.Policies[*].PolicyDocument.Statement[*] {
+        when Resource is_string {
+            Resource != /:[0-9]{12}:/
+            <<Una política contiene un ARN con ID de cuenta literal>>
+        }
+    }
+}
+
+let waf_associations = Resources.*[ Type == 'AWS::WAFv2::WebACLAssociation' ]
+rule waf_association_without_literal_account when %waf_associations !empty {
+    %waf_associations.Properties {
+        when ResourceArn is_string {
+            ResourceArn != /:[0-9]{12}:/
+            <<La asociación del Web ACL contiene un ARN con ID de cuenta literal>>
+        }
+    }
+}
