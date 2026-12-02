@@ -1,0 +1,13 @@
+{
+  "$comment": "Lista permitida de la Verificacion_Higiene. No contiene Identificadores_Sensibles. Nunca se permite un ID numérico de 12 dígitos.",
+  "emailDomains": [
+    "example.com",
+    "example.org",
+    "example.net",
+    "users.noreply.github.com"
+  ],
+  "ignoredLinePatterns": [
+    "^\\s*\"integrity\":",
+    "^\\s*\"resolved\":"
+  ]
+}

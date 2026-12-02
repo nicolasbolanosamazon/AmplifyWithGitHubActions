@@ -1,0 +1,24 @@
+# Spec files de Kiro (requirements, design, tasks)
+.kiro/specs/
+
+# Valores locales: nunca versionar
+.env
+.env.*
+!.env.example
+*.local.json
+*.local.yaml
+*.local.yml
+*.local.env
+cfn-outputs*
+
+# Salidas de herramientas
+node_modules/
+dist/
+coverage/
+cdk.out/
+artifact.zip
+artifact.zip.sha256
+npm-audit.json
+*.sarif
+*.log
+.DS_Store
