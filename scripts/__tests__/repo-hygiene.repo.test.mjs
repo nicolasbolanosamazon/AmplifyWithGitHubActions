@@ -17,6 +17,8 @@ const FILES = [
   ...list('.github/workflows', /\.ya?ml$/),
   '.env.example',
   'README.md',
+  'amplify.jsonc',
+  'next.config.mjs',
 ];
 const WORKFLOWS = list('.github/workflows', /\.ya?ml$/);
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -32,7 +34,7 @@ describe('archivos reales del repositorio', () => {
 
   it('.gitignore excluye los Archivos_Locales_Ignorados salvo .env.example', () => {
     const lines = read('.gitignore').split('\n').map((l) => l.trim());
-    for (const p of ['.env', '.env.*', '!.env.example', '*.local.json', '*.local.yaml', '*.local.yml', '*.local.env', 'node_modules/', 'dist/', 'cdk.out/']) {
+    for (const p of ['.env', '.env.*', '!.env.example', '*.local.json', '*.local.yaml', '*.local.yml', '*.local.env', 'node_modules/', 'dist/', '.next/', '/.amplify/', 'cdk.out/']) {
       expect(lines).toContain(p);
     }
   });
@@ -49,6 +51,7 @@ describe('archivos reales del repositorio', () => {
     const identifiers = ['GitHubOrg', 'GitHubRepo', 'GitHubRepositoryOwnerId', 'GitHubRepositoryId', 'NotificationEmails'];
     for (const file of list('infra/parameters', /\.json$/)) {
       const params = JSON.parse(read(file));
+      if (!('GitHubOrg' in params)) continue; // firewall.json no tiene parámetros de GitHub
       for (const key of identifiers) expect(params[key]).toMatch(/^<[A-Z][A-Z_]*>$/);
       for (const key of ['CloudTrailLogGroupName', 'CloudTrailRetentionDays', 'ExistingOidcProviderArn']) {
         expect(params[key]).toBeUndefined();

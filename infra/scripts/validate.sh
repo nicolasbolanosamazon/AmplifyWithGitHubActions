@@ -13,13 +13,13 @@ cd "${ROOT}"
 
 CFN_LINT="${CFN_LINT:-cfn-lint}"
 CFN_GUARD="${CFN_GUARD:-cfn-guard}"
-TEMPLATES=(infra/templates/oidc-provider.yaml infra/templates/cloudtrail.yaml infra/templates/environment.yaml)
+TEMPLATES=(infra/templates/oidc-provider.yaml infra/templates/cloudtrail.yaml infra/templates/environment.yaml infra/templates/firewall.yaml)
 RULES=(infra/guard/no-wildcards.guard infra/guard/no-literal-account.guard)
 failed=0
 
 echo "== cfn-lint"
 if command -v "${CFN_LINT}" >/dev/null; then
-  # Las plantillas se despliegan en us-east-1 (Web ACL de ámbito CLOUDFRONT).
+  # Se valida contra us-east-1, la región del firewall propio y la región por defecto de la PoC.
   "${CFN_LINT}" --regions us-east-1 -- "${TEMPLATES[@]}" || failed=1
 else
   echo "Falta cfn-lint (pip install cfn-lint)"; failed=1

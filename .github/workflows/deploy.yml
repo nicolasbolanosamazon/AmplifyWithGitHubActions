@@ -1,17 +1,19 @@
-# Workflow reutilizable de despliegue en Amplify Hosting, invocado por deploy-test y deploy-prod
-# de ci.yml. El job declara el GitHub Environment a partir del input, de modo que:
+# Workflow reutilizable de despliegue en AWS Amplify (Gen 3), invocado por deploy-preview y deploy-prod
+# de ci.yml. Sigue el flujo recomendado de la guía "Deploy with GitHub Actions" de Amplify: compilar en CI
+# y desplegar la salida con `aws amplifygen3 deploy --prebuilt`, autenticando con OIDC.
+# El job declara el GitHub Environment a partir del input, de modo que:
 # - el claim sub del token OIDC es repo:<org>/<repo>:environment:<entorno>;
 # - job_workflow_ref apunta a este archivo (lo fija la Politica_Confianza);
 # - los revisores requeridos de "production" pausan el job hasta aprobarlo.
-# Sin environment.url ni outputs: la URL de Amplify contiene el ID de la aplicación.
-# Los valores de la cuenta llegan como secrets.* y vars.* del GitHub Environment, por env: o with:.
+# Las URL de Amplify Gen 3 (https://<app>.amplify.app) no contienen IDs, por eso se publica environment.url.
+# Valores del GitHub Environment: secret AWS_ROLE_ARN; variables AWS_REGION y AMPLIFY_APP_NAME.
 name: deploy
 
 on:
   workflow_call:
     inputs:
       environment:
-        description: GitHub Environment de destino (test o production)
+        description: Entorno de Amplify y GitHub Environment de destino (preview o production)
         required: true
         type: string
 
@@ -21,38 +23,50 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     environment:
       name: ${{ inputs.environment }}
+      url: ${{ steps.deploy.outputs.environment_url }}
     permissions:
       id-token: write
       contents: read
     steps:
       - name: Validar el entorno solicitado
         run: |
-          case "${TARGET_ENVIRONMENT}" in test|production) ;; *) echo "Entorno no válido"; exit 1 ;; esac
+          case "${TARGET_ENVIRONMENT}" in preview|production) ;; *) echo "Entorno no válido"; exit 1 ;; esac
         env:
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Los scripts de despliegue solo usan módulos de Node.js: no hace falta npm ci.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22.23.4'
-          cache: npm
-      - run: npm ci
+          node-version: '24.22.1'
 
       # El mismo artefacto generado en build, sin recompilar.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: static-artifact
+          name: amplify-artifact
           path: artifact
       - name: Verificar el SHA-256 del artefacto
         run: |
           cd artifact
           sha256sum --check artifact.zip.sha256
           cat artifact.zip.sha256
+
+      # `aws amplifygen3` llega con las versiones recientes de la AWS CLI v2. Si la imagen del runner
+      # trae una versión sin el subcomando, se actualiza desde el instalador oficial de AWS.
+      - name: AWS CLI v2 con amplifygen3
+        run: |
+          if ! aws amplifygen3 help >/dev/null 2>&1; then
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "${RUNNER_TEMP}/awscliv2.zip"
+            unzip -q "${RUNNER_TEMP}/awscliv2.zip" -d "${RUNNER_TEMP}"
+            sudo "${RUNNER_TEMP}/aws/install" --update
+          fi
+          aws --version
+          aws amplifygen3 help >/dev/null
 
       - name: Calcular el nombre de sesión
         id: session
@@ -69,9 +83,8 @@ jobs:
           check() { if [ -n "$2" ]; then echo "$1: presente"; else echo "$1: VACÍO"; fi; }
           echo "Environment solicitado: ${TARGET_ENVIRONMENT}"
           check AWS_ROLE_ARN "${ROLE_ARN}"
-          check AMPLIFY_APP_ID "${APP_ID}"
           check AWS_REGION "${REGION}"
-          check AMPLIFY_BRANCH_NAME "${BRANCH_NAME}"
+          check AMPLIFY_APP_NAME "${APP_NAME}"
           if printf '%s' "${ROLE_ARN}" | grep -Eq '^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$'; then
             echo "AWS_ROLE_ARN: formato válido"
           else
@@ -80,9 +93,9 @@ jobs:
         env:
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
           ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
-          APP_ID: ${{ secrets.AMPLIFY_APP_ID }}
           REGION: ${{ vars.AWS_REGION }}
-          BRANCH_NAME: ${{ vars.AMPLIFY_BRANCH_NAME }}
+          APP_NAME: ${{ vars.AMPLIFY_APP_NAME }}
+
       - name: Credenciales de AWS por OIDC
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
@@ -101,16 +114,15 @@ jobs:
           SESSION_NAME: ${{ steps.session.outputs.name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-      - name: Desplegar en Amplify
+      # --env siempre explícito: sin él la CLI despliega en preview.
+      - name: Desplegar en Amplify (prebuilt)
+        id: deploy
         run: node scripts/amplify-deploy.mjs artifact/artifact.zip
         env:
-          AMPLIFY_APP_ID: ${{ secrets.AMPLIFY_APP_ID }}
-          AMPLIFY_BRANCH_NAME: ${{ vars.AMPLIFY_BRANCH_NAME }}
+          AMPLIFY_APP_NAME: ${{ vars.AMPLIFY_APP_NAME }}
+          AMPLIFY_ENV: ${{ inputs.environment }}
           AWS_REGION: ${{ vars.AWS_REGION }}
 
-      # SITE_URL llega por $GITHUB_ENV, enmascarada; el script no la imprime.
+      # SITE_URL llega por $GITHUB_ENV: es la URL propia de este despliegue.
       - name: Verificación posdespliegue
         run: node scripts/verify-headers.mjs
-        env:
-          AMPLIFY_APP_ID: ${{ secrets.AMPLIFY_APP_ID }}
-          AMPLIFY_BRANCH_NAME: ${{ vars.AMPLIFY_BRANCH_NAME }}

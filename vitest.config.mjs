@@ -1,15 +1,8 @@
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vitest/config';
 
-// Configuración de Vite y Vitest.
-// El único VITE_* del proyecto es VITE_COMMIT_SHA (valor público, inyectado por el pipeline).
+// Vitest transforma JSX con esbuild (runtime automático de React); no necesita el plugin de Vite.
 export default defineConfig({
-  plugins: [react()],
-  build: {
-    outDir: 'dist',
-    emptyOutDir: true,
-    sourcemap: false,
-  },
+  esbuild: { jsx: 'automatic' },
   test: {
     include: [
       'src/**/*.test.{js,jsx}',
@@ -21,7 +14,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**', 'scripts/**/*.mjs'],
-      exclude: ['**/__tests__/**', 'src/main.jsx'],
+      exclude: ['**/__tests__/**', 'src/pages/**'],
       reporter: ['text-summary'],
     },
   },

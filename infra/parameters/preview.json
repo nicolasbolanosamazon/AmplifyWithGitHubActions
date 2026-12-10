@@ -1,22 +1,16 @@
 {
-  "EnvironmentName": "test",
+  "EnvironmentName": "preview",
+  "AmplifyAppName": "tienda-ficticia-poc",
   "GitHubOrg": "<GITHUB_ORG>",
   "GitHubRepo": "<GITHUB_REPO>",
   "GitHubRepositoryOwnerId": "<GITHUB_REPOSITORY_OWNER_ID>",
   "GitHubRepositoryId": "<GITHUB_REPOSITORY_ID>",
-  "GitHubEnvironmentName": "test",
+  "GitHubEnvironmentName": "preview",
   "GitHubProtectedRef": "refs/heads/main",
   "MaxSessionDurationSeconds": "3600",
-  "WafRuleActionMode": "COUNT",
-  "WafAllowedCountries": "CO,US",
-  "WafRateLimitThreshold": "2000",
-  "WafRateLimitWindowSeconds": "300",
-  "WafLogRetentionDays": "30",
-  "BlockedRequestsAlarmThreshold": "100",
-  "BlockedRequestsAlarmPeriodSeconds": "300",
   "RoleAnomalyAlarmThreshold": "5",
   "RoleAnomalyAlarmPeriodSeconds": "300",
   "NotificationEmails": "<NOTIFICATION_EMAIL>",
   "ProjectTag": "github-amplify-poc",
-  "EnvironmentTag": "test"
+  "EnvironmentTag": "preview"
 }

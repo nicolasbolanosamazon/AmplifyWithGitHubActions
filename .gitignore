@@ -14,6 +14,9 @@ cfn-outputs*
 # Salidas de herramientas
 node_modules/
 dist/
+.next/
+/.amplify/
+next-env.d.ts
 coverage/
 cdk.out/
 artifact.zip

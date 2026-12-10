@@ -1,12 +1,16 @@
 // Verificacion_Postdespliegue: HTTPS obligatorio y Cabeceras_Seguridad.
 // verifyHeaders(observedHeaders, rules) es pura. main() lee SITE_URL (escrita en $GITHUB_ENV por
-// amplify-deploy.mjs) y nunca imprime la URL ni el ID de la aplicación: solo el nombre de cada regla.
+// amplify-deploy.mjs) e imprime solo el nombre y el resultado de cada regla.
+// HTTPS obligatorio: se acepta una redirección permanente de HTTP a HTTPS o que el puerto HTTP no
+// responda (ningún contenido viaja sin cifrar). Los dominios .app están además en la lista de
+// precarga HSTS de los navegadores.
 import { pathToFileURL } from 'node:url';
 import { formatSafeError } from './redact.mjs';
 
 // Pseudo cabeceras con el resultado de la petición HTTP sin cifrado (sin seguir redirecciones).
 export const HTTP_STATUS_KEY = ':http-status';
 export const HTTP_LOCATION_KEY = ':http-location';
+export const HTTP_UNREACHABLE = 'sin-respuesta';
 export const MIN_HSTS_MAX_AGE = 31536000;
 
 function directives(csp) {
@@ -74,6 +78,7 @@ export const SECURITY_RULES = Object.freeze([
     name: 'Redireccion-HTTPS',
     header: HTTP_STATUS_KEY,
     check(value, headers) {
+      if (value === HTTP_UNREACHABLE) return null; // HTTP no responde: no hay contenido sin cifrar
       const status = Number(value);
       if (status !== 301 && status !== 308) return 'Redireccion-HTTPS: HTTP no responde con redirección permanente';
       const location = headers.get(HTTP_LOCATION_KEY) ?? '';
@@ -114,9 +119,13 @@ async function observe(siteUrl, fetchImpl) {
     observed[key] = value;
   });
   const httpUrl = siteUrl.replace(/^https:\/\//i, 'http://');
-  const http = await fetchImpl(httpUrl, { redirect: 'manual' });
-  observed[HTTP_STATUS_KEY] = String(http.status);
-  observed[HTTP_LOCATION_KEY] = http.headers.get('location') ?? '';
+  try {
+    const http = await fetchImpl(httpUrl, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+    observed[HTTP_STATUS_KEY] = String(http.status);
+    observed[HTTP_LOCATION_KEY] = http.headers.get('location') ?? '';
+  } catch {
+    observed[HTTP_STATUS_KEY] = HTTP_UNREACHABLE;
+  }
   return observed;
 }
 
@@ -140,7 +149,7 @@ export async function main({
   }
   const attempts = Math.max(1, Number(env.VERIFY_ATTEMPTS ?? 3));
   const delayMs = Math.max(0, Number(env.VERIFY_DELAY_MS ?? 10000));
-  const known = [siteUrl, siteUrl.replace(/^https:\/\//i, ''), env.AMPLIFY_APP_ID, env.AMPLIFY_BRANCH_NAME];
+  const known = [];
   let results = null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {

@@ -1,8 +1,12 @@
 # Las políticas de los roles IAM no usan comodín total en Action ni en Resource (Requirement 4.11).
+# Excepción justificada por escrito en docs/05-oidc-iam.md: amplifygen3:CreateSourceUpload y
+# amplifygen3:GetSourceUpload no admiten permisos a nivel de recurso, así que solo ellas pueden usar
+# Resource "*" en una sentencia Allow. Las sentencias Deny pueden usar Resource "*".
 let iam_roles = Resources.*[ Type == 'AWS::IAM::Role' ]
+let actions_without_resource_level = ['amplifygen3:CreateSourceUpload', 'amplifygen3:GetSourceUpload']
 
 rule role_policies_without_wildcards when %iam_roles !empty {
-    %iam_roles.Properties.Policies[*].PolicyDocument.Statement[*] {
+    %iam_roles.Properties.Policies[*].PolicyDocument.Statement[ Effect == 'Allow' ] {
         when Action is_string {
             Action != '*'
             <<La política de un rol usa Action "*">>
@@ -11,13 +15,13 @@ rule role_policies_without_wildcards when %iam_roles !empty {
             Action[*] != '*'
             <<La política de un rol usa Action "*">>
         }
-        when Resource is_string {
-            Resource != '*'
-            <<La política de un rol usa Resource "*">>
+        when Resource == '*' {
+            Action[*] IN %actions_without_resource_level
+            <<Resource "*" solo se permite para acciones sin permisos a nivel de recurso justificadas en docs/05>>
         }
         when Resource is_list {
             Resource[*] != '*'
-            <<La política de un rol usa Resource "*">>
+            <<La política de un rol usa Resource "*" dentro de una lista>>
         }
     }
 }

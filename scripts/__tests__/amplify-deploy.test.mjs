@@ -1,159 +1,129 @@
-// Pruebas de amplify-deploy.mjs con el cliente de Amplify y fetch simulados.
+// Pruebas de amplify-deploy.mjs con la CLI de AWS simulada.
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildSiteUrl, main, pollJob } from '../amplify-deploy.mjs';
+import { buildDeployArgs, extractUrls, main, parseCliOutput } from '../amplify-deploy.mjs';
 
-// Comandos simulados: guardan el nombre y la entrada.
-class Cmd {
-  constructor(input) {
-    this.input = input;
-  }
-}
-const sdk = Object.fromEntries(
-  ['CreateDeploymentCommand', 'StartDeploymentCommand', 'GetJobCommand', 'GetAppCommand'].map((name) => [
-    name,
-    class extends Cmd {
-      get name() {
-        return name;
-      }
-    },
-  ]),
-);
+const APP = 'tienda-ficticia-poc';
+const DEPLOYMENT_URL = `https://d-abc123--${APP}.amplify.app`;
+const ENV_URL = `https://${APP}.amplify.app`;
 
-const APP_ID = 'd' + 'abc123def456g';
-const BRANCH = 'main';
-const DOMAIN = `${APP_ID}.amplify` + 'app.com';
-
-function fakeClient({ statuses = ['RUNNING', 'SUCCEED'], createError } = {}) {
-  const calls = [];
-  let i = 0;
-  return {
-    calls,
-    async send(cmd) {
-      calls.push(cmd.name);
-      switch (cmd.name) {
-        case 'CreateDeploymentCommand':
-          if (createError) throw createError;
-          return { jobId: '7', zipUploadUrl: 'https://upload.example.com/firmada' };
-        case 'StartDeploymentCommand':
-          return {};
-        case 'GetJobCommand':
-          return { job: { summary: { status: statuses[Math.min(i++, statuses.length - 1)] } } };
-        case 'GetAppCommand':
-          return { app: { defaultDomain: DOMAIN } };
-        default:
-          throw new Error('comando inesperado');
-      }
-    },
+function fakeSpawn({ code = 0, stdout = '', stderr = [], calls = [] } = {}) {
+  return (cmd, args) => {
+    calls.push([cmd, ...args]);
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => {};
+    setImmediate(() => {
+      for (const line of stderr) child.stderr.write(`${line}\n`);
+      child.stdout.end(stdout);
+      child.stderr.end();
+      setImmediate(() => child.emit('close', code));
+    });
+    return child;
   };
 }
 
 let dir;
-let zipPath;
-let envFile;
-let output;
 let env;
+let output;
+let zip;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'amplify-'));
-  zipPath = join(dir, 'artifact.zip');
-  envFile = join(dir, 'github_env');
-  writeFileSync(zipPath, 'contenido-zip');
-  writeFileSync(envFile, '');
+  dir = mkdtempSync(join(tmpdir(), 'gen3-'));
+  zip = join(dir, 'artifact.zip');
+  writeFileSync(zip, 'zip');
+  for (const f of ['github_env', 'github_output', 'summary']) writeFileSync(join(dir, f), '');
+  env = {
+    AMPLIFY_APP_NAME: APP,
+    AMPLIFY_ENV: 'preview',
+    AWS_REGION: 'us-east-1',
+    GITHUB_ENV: join(dir, 'github_env'),
+    GITHUB_OUTPUT: join(dir, 'github_output'),
+    GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+  };
   output = [];
-  env = { AMPLIFY_APP_ID: APP_ID, AMPLIFY_BRANCH_NAME: BRANCH, AWS_REGION: 'us-east-1', GITHUB_ENV: envFile };
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const okFetch = async () => ({ ok: true, status: 200 });
-
-function run(client, extra = {}) {
+const run = (spawnOptions, extra = {}) => {
   const push = (m) => output.push(String(m));
-  return main({
-    argv: [zipPath],
-    env,
-    log: push,
-    error: push,
-    write: (s) => output.push(s.trimEnd()),
-    client,
-    sdk,
-    fetchImpl: okFetch,
-    sleep: async () => {},
-    ...extra,
-  });
-}
+  return main({ argv: [zip], env, log: push, error: push, spawnImpl: fakeSpawn(spawnOptions), ...extra });
+};
 
-describe('amplify-deploy main()', () => {
-  it('despliegue exitoso: enmascara la URL antes de escribir SITE_URL y no la imprime', async () => {
-    const client = fakeClient();
-    const code = await run(client);
-    expect(code).toBe(0);
-    expect(client.calls).toEqual(['CreateDeploymentCommand', 'StartDeploymentCommand', 'GetJobCommand', 'GetJobCommand', 'GetAppCommand']);
-    const url = buildSiteUrl(BRANCH, DOMAIN);
-    expect(readFileSync(envFile, 'utf8')).toBe(`SITE_URL=${url}\n`);
-    const maskIndex = output.indexOf(`::add-mask::${url}`);
-    expect(maskIndex).toBeGreaterThanOrEqual(0);
-    const others = output.filter((_, i) => i !== maskIndex).join('\n');
-    expect(others).not.toContain(url);
-    expect(others).not.toContain(APP_ID);
-    expect(others).toContain('jobId=7');
-    expect(others).toMatch(/artifact\.sha256=[0-9a-f]{64}/);
+const cliDocument = JSON.stringify({
+  DeploymentId: 'd-abc123',
+  Status: 'SUCCEED',
+  Readiness: { Urls: [{ Url: DEPLOYMENT_URL, Status: 'SERVING' }, { Url: `${ENV_URL}/`, Status: 'SERVING' }] },
+});
+
+describe('buildDeployArgs', () => {
+  it('siempre pasa --env, --app, --prebuilt y salida JSON', () => {
+    const args = buildDeployArgs({ appName: APP, environment: 'production', prebuiltPath: 'a.zip', region: 'us-east-1' });
+    expect(args.slice(0, 2)).toEqual(['amplifygen3', 'deploy']);
+    expect(args).toEqual(expect.arrayContaining(['--env', 'production', '--app', APP, '--prebuilt', 'a.zip', '--output', 'json']));
+    expect(args).not.toContain('--debug');
+    expect(args).not.toContain('--allow-destroy');
+    expect(args).not.toContain('--yes');
   });
 
-  it('estado final FAILED termina con error', async () => {
-    const code = await run(fakeClient({ statuses: ['RUNNING', 'FAILED'] }));
-    expect(code).toBe(1);
-    expect(output.join('\n')).toContain('DeployFailed');
-    expect(output.join('\n')).toContain('FAILED');
-    expect(readFileSync(envFile, 'utf8')).toBe('');
-  });
-
-  it('error de CreateDeployment se imprime redactado y sin pila', async () => {
-    const account = ['111', '222', '333', '444'].join('');
-    const arn = ['arn', 'aws', 'amplify', 'us-east-1', account, `apps/${APP_ID}/branches/${BRANCH}`].join(':');
-    const err = new Error(`User is not authorized on ${arn}\n    at internal (sdk.js:1:1)`);
-    err.name = 'AccessDeniedException';
-    err.$metadata = { httpStatusCode: 403 };
-    err.$response = { body: 'secreto' };
-    const code = await run(fakeClient({ createError: err }));
-    expect(code).toBe(1);
-    const text = output.join('\n');
-    expect(text).toContain('AccessDeniedException HTTP 403');
-    expect(text).not.toContain(account);
-    expect(text).not.toContain(APP_ID);
-    expect(text).not.toContain('at internal');
-    expect(text).not.toContain('secreto');
-  });
-
-  it('tiempo de espera agotado registra el último estado', async () => {
-    let clock = 0;
-    const code = await run(fakeClient({ statuses: ['RUNNING'] }), {
-      now: () => clock,
-      sleep: async (ms) => {
-        clock += ms;
-      },
-      timeoutMs: 20_000,
-      intervalMs: 5_000,
-    });
-    expect(code).toBe(1);
-    expect(output.join('\n')).toContain('DeployTimeout');
-    expect(output.join('\n')).toContain('RUNNING');
-  });
-
-  it('variable obligatoria ausente: imprime solo su nombre', async () => {
-    env.AMPLIFY_BRANCH_NAME = '';
-    const code = await run(fakeClient());
-    expect(code).toBe(1);
-    expect(output).toEqual(['Falta la variable AMPLIFY_BRANCH_NAME']);
+  it('rechaza entornos y nombres no válidos', () => {
+    expect(() => buildDeployArgs({ appName: APP, environment: 'test', prebuiltPath: 'a', region: 'r' })).toThrow();
+    expect(() => buildDeployArgs({ appName: 'Mi App', environment: 'preview', prebuiltPath: 'a', region: 'r' })).toThrow();
   });
 });
 
-describe('pollJob', () => {
-  it('devuelve en cuanto llega un estado final', async () => {
-    const states = ['PENDING', 'RUNNING', 'SUCCEED'];
-    const res = await pollJob({ getStatus: async () => states.shift(), sleep: async () => {} });
-    expect(res).toEqual({ status: 'SUCCEED', timedOut: false });
+describe('extractUrls / parseCliOutput', () => {
+  it('separa la URL del despliegue y la del entorno', () => {
+    expect(extractUrls(parseCliOutput(cliDocument))).toEqual({ deploymentUrl: DEPLOYMENT_URL, environmentUrl: ENV_URL });
+  });
+  it('tolera texto alrededor del JSON', () => {
+    expect(parseCliOutput(`aviso\n${cliDocument}\n`)).toMatchObject({ DeploymentId: 'd-abc123' });
+    expect(parseCliOutput('')).toBeNull();
+  });
+});
+
+describe('main()', () => {
+  it('despliegue correcto: publica las URL y el ID', async () => {
+    const calls = [];
+    const code = await run({ stdout: cliDocument, stderr: ['Uploading files'], calls });
+    expect(code).toBe(0);
+    expect(calls[0].slice(0, 3)).toEqual(['aws', 'amplifygen3', 'deploy']);
+    expect(readFileSync(env.GITHUB_ENV, 'utf8')).toBe(`SITE_URL=${DEPLOYMENT_URL}\nENVIRONMENT_URL=${ENV_URL}\n`);
+    expect(readFileSync(env.GITHUB_OUTPUT, 'utf8')).toContain('deployment_id=d-abc123');
+    expect(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8')).toContain('Despliegue en Amplify: preview');
+    expect(output).toContain('Uploading files');
+  });
+
+  it('redacta ARN y cuentas que la CLI escriba en stderr', async () => {
+    const account = ['210', '987', '654', '321'].join('');
+    const arn = ['arn', 'aws', 'amplifygen3', 'us-east-1', account, `app/${APP}/environment/preview`].join(':');
+    await run({ stdout: cliDocument, stderr: [`Deploying to ${arn}`] });
+    const text = output.join('\n');
+    expect(text).not.toContain(account);
+    expect(text).toContain('<ARN>');
+  });
+
+  it('un código de salida distinto de cero falla y no publica nada', async () => {
+    const code = await run({ code: 254, stdout: '', stderr: ['AccessDeniedException: not authorized'] });
+    expect(code).toBe(1);
+    expect(output.join('\n')).toContain('falló (código 254)');
+    expect(readFileSync(env.GITHUB_ENV, 'utf8')).toBe('');
+  });
+
+  it('sin URL en la respuesta falla', async () => {
+    const code = await run({ stdout: JSON.stringify({ DeploymentId: 'd-x' }) });
+    expect(code).toBe(1);
+  });
+
+  it('variable obligatoria ausente: imprime solo su nombre', async () => {
+    env.AMPLIFY_APP_NAME = '';
+    const code = await run({ stdout: cliDocument });
+    expect(code).toBe(1);
+    expect(output).toEqual(['Falta la variable AMPLIFY_APP_NAME']);
   });
 });
