@@ -2,75 +2,84 @@
 
 Esta guía reúne las pruebas de integración manuales del proyecto. Cada prueba indica el procedimiento y la evidencia esperada. Las pruebas contra AWS y GitHub las ejecuta la persona operadora; no forman parte de `npm test`.
 
-> **Regla de la evidencia.** Este repositorio es público. Toda evidencia que guardes aquí o en un ticket debe usar solo Marcadores_Posicion con forma `<NOMBRE>`: `<ACCOUNT_ID>`, `<APP_ID>`, `<RUN_ID>`, `<GITHUB_ORG>`, `<GITHUB_REPO>`, `<BRANCH>`, `<ROLE_ARN>`, `<TOPIC_ARN>`. Antes de publicar una captura o un fragmento de log, sustituye cada identificador real. Ver [12-valores-y-datos-sensibles.md](12-valores-y-datos-sensibles.md).
+> **Regla de la evidencia.** Este repositorio es público. Toda evidencia que guardes aquí o en un ticket debe usar solo Marcadores_Posicion con forma `<NOMBRE>`: `<ACCOUNT_ID>`, `<RUN_ID>`, `<GITHUB_ORG>`, `<GITHUB_REPO>`, `<BRANCH>`, `<ROLE_ARN>`, `<TOPIC_ARN>`. Antes de publicar una captura o un fragmento de log, sustituye cada identificador real. El nombre de la app (`tienda-ficticia-poc`) y sus URL `amplify.app` no son sensibles. Ver [12-valores-y-datos-sensibles.md](12-valores-y-datos-sensibles.md).
 
 ## Requisitos de las pruebas
 
-- Las plantillas están desplegadas y los Secrets/Variables de los GitHub Environments `test` y `production` están cargados (ver [03](03-despliegue-infraestructura.md) y [02](02-requisitos-previos.md)).
+- Las plantillas están desplegadas, la app de Amplify Gen 3 existe (`aws amplifygen3 create`) y los Secrets y Variables de los GitHub Environments `preview` y `production` están cargados (ver [03](03-despliegue-infraestructura.md) y [02](02-requisitos-previos.md)).
 - Tienes `gh` autenticado, `aws` con credenciales de la persona operadora y `jq`.
 - Las pruebas contra el sitio se hacen solo contra tu propio despliegue.
-- Las muestras sensibles de la prueba 9 se construyen al momento. Nunca se escriben completas en un archivo versionado.
+- Las muestras sensibles de la prueba 11 se construyen al momento. Nunca se escriben completas en un archivo versionado.
+- La lista exacta de acciones IAM que llama `aws amplifygen3 deploy` no se pudo probar sin una cuenta. La primera ejecución real la valida: si falta un permiso, el job falla con `AccessDenied` y CloudTrail nombra la acción. Revisa esa ejecución antes de dar por buenas las pruebas siguientes.
 
 ## Índice de pruebas
 
 | N.º | Prueba | Evidencia principal |
 |---|---|---|
-| 1 | Despliegue en `test` y `production` con el mismo commit | Versión idéntica por HTTPS |
+| 1 | Despliegue en `preview` y `production` con el mismo commit | Versión idéntica por HTTPS |
 | 2 | Job sin el Environment `production` o desde una rama no autorizada | AWS rechaza `AssumeRoleWithWebIdentity` |
-| 3 | Rol de `test` contra la app de producción | `implicitDeny` en el simulador de IAM |
-| 4 | Regla administrada (Modo_Count y Modo_Block) | Entrada en el Registro_WAF |
-| 5 | Ráfaga que supera la Regla_Tasa | Regla `RateLimitPerIp` en el Registro_WAF |
-| 6 | Secreto ficticio en un commit | Push protection o fallo de `repo-hygiene` |
-| 7 | `deploy-prod` en espera y rama distinta de `main` | Job en `Waiting` y acceso denegado |
-| 8 | Alarma en `ALARM` con notificación SNS | Correo recibido y estado de la alarma |
-| 9 | Comparación del SHA-256 del artefacto | Misma suma en `build`, `deploy-test` y `deploy-prod` |
-| 10 | Verificacion_Higiene ante muestras sensibles | Job `repo-hygiene` en rojo |
-| 11 | Pull request desde un fork | Sin secrets ni Token_OIDC |
-| 12 | Secrets y variables dentro del workflow reutilizable | Asunción de rol correcta |
-| 13 | Revisión de un registro público de ejecución | Sin ID de cuenta, ARN, ID de app ni URL |
-| 14 | Marcador sin sustituir en la IaC | `deploy-iac.sh` lo rechaza |
+| 3 | Rol de `preview` contra el entorno `production` | `implicitDeny` en el simulador de IAM |
+| 4 | CSP y cabeceras en el navegador | Consola sin errores de CSP |
+| 5 | Firewall administrado de Amplify | Solicitud con patrón de ataque rechazada |
+| 6 | Firewall propio (opcional) | Reglas en el registro `aws-waf-logs-<app>` |
+| 7 | Secreto ficticio en un commit | Push protection o fallo de `repo-hygiene` |
+| 8 | `deploy-prod` en espera y rama distinta de `main` | Job en `Waiting` y acceso denegado |
+| 9 | Alarma en `ALARM` con notificación SNS | Correo recibido y estado de la alarma |
+| 10 | Comparación del SHA-256 del artefacto | Misma suma en `build`, `deploy-preview` y `deploy-prod` |
+| 11 | Verificacion_Higiene ante muestras sensibles | Job `repo-hygiene` en rojo |
+| 12 | Pull request desde un fork y desde el mismo repositorio | Fork sin despliegue; mismo repositorio solo en `preview` |
+| 13 | Secrets y variables dentro del workflow reutilizable | Asunción de rol correcta |
+| 14 | Revisión de un registro público de ejecución | Sin ID de cuenta ni ARN |
+| 15 | Marcador sin sustituir en la IaC | `deploy-iac.sh` lo rechaza |
 
 Después de las pruebas siguen la [correlación con CloudTrail](#correlación-entre-github-actions-y-cloudtrail) y la [confirmación de la suscripción SNS](#confirmación-de-la-suscripción-al-tópico).
 
 ---
 
-## 1. Despliegue en pruebas y producción con el mismo commit
+## 1. Despliegue en preview y producción con el mismo commit
 
 **Procedimiento**
 
-1. Haz un cambio mínimo en una rama y abre un pull request. Cuando pasen las verificaciones de `ci.yml` y se apruebe, haz merge a `main`.
+1. Haz un cambio mínimo en una rama del repositorio y abre un pull request. Cuando pasen las verificaciones de `ci.yml` y se apruebe, haz merge a `main`.
 2. En **Actions** abre la ejecución de `ci` disparada por el push a `main`.
-3. Comprueba que `deploy-test` termina en verde. Luego `deploy-prod` queda en espera de aprobación (ver prueba 7). Aprueba como revisor requerido.
+3. Comprueba que `deploy-preview` termina en verde. Luego `deploy-prod` queda en espera de aprobación (ver prueba 8). Aprueba como revisor requerido.
 4. Obtén el commit esperado:
 
    ```bash
    git rev-parse HEAD
    ```
 
-5. Consulta la página de cada entorno por HTTPS. La URL tiene la forma `https://<BRANCH>.<APP_ID>.amplifyapp.com` y sale de la consola de Amplify de cada app:
+5. Obtén la URL de cada entorno. Aparece en el resumen del job (paso "Desplegar en Amplify") y en la página **Deployments** del repositorio, porque el workflow define `environment.url`. Tiene esta forma:
 
-   ```bash
-   curl -sS https://<BRANCH>.<APP_ID>.amplifyapp.com/ | grep -o 'data-testid="version">[^<]*'
+   ```text
+   preview     https://preview-<ID>--tienda-ficticia-poc.amplify.app
+   production  https://tienda-ficticia-poc.amplify.app
    ```
 
-   La página muestra `Versión: <commit>`. El build la rellena con `VITE_COMMIT_SHA`.
+6. Consulta cada página por HTTPS:
+
+   ```bash
+   curl -sS https://tienda-ficticia-poc.amplify.app/ | grep -o 'data-testid="version">[^<]*'
+   ```
+
+   La página muestra `Versión: <commit>`. El build la rellena con `NEXT_PUBLIC_COMMIT_SHA`, que vale `github.sha`.
 
 **Evidencia esperada**
 
-- `deploy-test` y `deploy-prod` en verde en la misma ejecución.
-- El paso "Verificación posdespliegue" imprime `OK` por cada regla de cabeceras y termina con "todas las reglas se cumplen". Ese paso exige HTTPS. No compara el commit.
-- La versión mostrada por `test` y por `production` coincide con `git rev-parse HEAD`.
+- `deploy-preview` y `deploy-prod` en verde en la misma ejecución.
+- El paso "Verificación posdespliegue" imprime `OK` por cada regla de cabeceras y termina con "todas las reglas se cumplen". Ese paso exige HTTPS (redirección permanente o puerto HTTP sin respuesta). No compara el commit.
+- La versión mostrada por `preview` y por `production` coincide con `git rev-parse HEAD`.
 
 ```text
-test        https://<BRANCH>.<APP_ID>.amplifyapp.com  -> version: <COMMIT_SHA>
-production  https://<BRANCH>.<APP_ID>.amplifyapp.com  -> version: <COMMIT_SHA>
+preview     https://preview-<ID>--tienda-ficticia-poc.amplify.app  -> version: <COMMIT_SHA>
+production  https://tienda-ficticia-poc.amplify.app                -> version: <COMMIT_SHA>
 ```
 
 ---
 
 ## 2. Prueba negativa: asumir el rol de producción sin el Environment correcto
 
-La Politica_Confianza del rol de producción exige `sub = repo:<GITHUB_ORG>/<GITHUB_REPO>:environment:production` y `ref = refs/heads/main`. Hay dos formas de incumplirla.
+La Politica_Confianza del rol de producción exige `sub = repo:<GITHUB_ORG>/<GITHUB_REPO>:environment:production`, `ref = refs/heads/main` y `job_workflow_ref` igual a `<GITHUB_ORG>/<GITHUB_REPO>/.github/workflows/deploy.yml@refs/heads/main`. Hay dos formas de incumplirla.
 
 ### 2a. Job con un Environment distinto de `production`
 
@@ -107,14 +116,21 @@ El secret `AWS_ROLE_ARN` solo existe dentro de los Environments, así que un job
 **Evidencia esperada**
 
 - El paso falla con `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
-- El `sub` emitido es `repo:<GITHUB_ORG>/<GITHUB_REPO>:environment:negative-test`, distinto del que exige la política.
+- El `sub` emitido es `repo:<GITHUB_ORG>/<GITHUB_REPO>:environment:negative-test`, distinto del que exige la política. Además el `job_workflow_ref` apunta a `negative-test.yml`, no a `deploy.yml`.
 - CloudTrail registra el evento con `errorCode` `AccessDenied` y el filtro de métricas suma a `DeniedDeployRoleActions` en `GhAmplifyPoc/production`.
 
-El mismo resultado se obtiene con un job sin `environment:`. En ese caso el `sub` es `repo:<GITHUB_ORG>/<GITHUB_REPO>:ref:refs/heads/<BRANCH>`.
+### 2b. Job sin Environment
 
-### 2b. Rama no autorizada que pide el Environment `production`
+Quita la línea `environment: negative-test` del workflow temporal. Sin Environment el job no puede leer el secret del Environment, así que crea un secret de repositorio temporal `AWS_ROLE_ARN` con el mismo ARN (pégalo en la interfaz) y ejecuta el workflow.
 
-1. En la rama `prueba-negativa`, cambia `environment: negative-test` por `environment: production` en el workflow temporal.
+**Evidencia esperada**
+
+- El `sub` es `repo:<GITHUB_ORG>/<GITHUB_REPO>:ref:refs/heads/<BRANCH>` y AWS rechaza la asunción con `AccessDenied`.
+- Borra el secret de repositorio al terminar. No debe quedar ningún secret a nivel de repositorio.
+
+### 2c. Rama no autorizada que pide el Environment `production`
+
+1. En la rama `prueba-negativa`, pon `environment: production` en el workflow temporal.
 2. Ejecútalo sobre esa rama.
 
 **Evidencia esperada**
@@ -130,47 +146,111 @@ El mismo resultado se obtiene con un job sin `environment:`. En ese caso el `sub
 
 ---
 
-## 3. Prueba negativa: el rol de pruebas no puede desplegar en la app de producción
+## 3. Prueba negativa: el rol de preview no puede desplegar en production
 
-La Politica_Permisos del rol `gh-poc-deploy-test` limita `amplify:CreateDeployment` y `amplify:StartDeployment` a la rama de la app de `test`. El simulador de IAM lo comprueba con tus credenciales de operadora y sin ejecutar nada en Amplify.
+La Politica_Permisos del rol `gh-poc-deploy-preview` limita `amplifygen3:CreateDeployment` al ARN del entorno `preview`. El simulador de IAM lo comprueba con tus credenciales de operadora y sin ejecutar nada en Amplify.
 
 ```bash
 aws iam simulate-principal-policy \
-  --policy-source-arn <TEST_ROLE_ARN> \
-  --action-names amplify:CreateDeployment amplify:StartDeployment \
-  --resource-arns arn:aws:amplify:<AWS_REGION>:<ACCOUNT_ID>:apps/<PROD_APP_ID>/branches/<BRANCH> \
+  --policy-source-arn <PREVIEW_ROLE_ARN> \
+  --action-names amplifygen3:CreateDeployment amplifygen3:GetEnvironment \
+  --resource-arns arn:aws:amplifygen3:<AWS_REGION>:<ACCOUNT_ID>:app/tienda-ficticia-poc/environment/production \
   --query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output table
 ```
 
-Repite con el ARN de la app de `test` como control.
+Repite con `.../environment/preview` como control. Comprueba también una acción que el rol niega de forma explícita:
+
+```bash
+aws iam simulate-principal-policy \
+  --policy-source-arn <PREVIEW_ROLE_ARN> \
+  --action-names amplifygen3:DeleteApp amplifygen3:AssociateWebACL \
+  --resource-arns arn:aws:amplifygen3:<AWS_REGION>:<ACCOUNT_ID>:app/tienda-ficticia-poc \
+  --query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output table
+```
 
 **Evidencia esperada**
 
 ```text
-amplify:CreateDeployment   implicitDeny     (app de producción)
-amplify:StartDeployment    implicitDeny     (app de producción)
-amplify:CreateDeployment   allowed          (app de pruebas, control)
-amplify:StartDeployment    allowed          (app de pruebas, control)
+amplifygen3:CreateDeployment   implicitDeny     (entorno production)
+amplifygen3:GetEnvironment     implicitDeny     (entorno production)
+amplifygen3:CreateDeployment   allowed          (entorno preview, control)
+amplifygen3:GetEnvironment     allowed          (entorno preview, control)
+amplifygen3:DeleteApp          explicitDeny
+amplifygen3:AssociateWebACL    explicitDeny
 ```
 
-Los ARN reales los obtienes de las salidas de los stacks. No los copies a archivos del repositorio.
+Los ARN reales los obtienes de las salidas de los stacks. No los copies a archivos del repositorio. Si el simulador no reconoce el prefijo `amplifygen3` en tu cuenta, anótalo como limitación y comprueba el resultado con un despliegue real (prueba 1) y con CloudTrail.
+
+Esta prueba no cubre los permisos con `Resource: "*"` (`CreateSourceUpload` y `GetSourceUpload`). Esas dos acciones no admiten permisos a nivel de recurso, y el rol de `preview` y el de `production` pueden llamarlas igual.
 
 ---
 
-## 4. Solicitud que coincide con una Regla_Administrada
+## 4. CSP y cabeceras de seguridad en el navegador
 
-Las reglas administradas (`AWSManagedRulesCommonRuleSet`, `AWSManagedRulesKnownBadInputsRuleSet` y `AWSManagedRulesAmazonIpReputationList`) están en Modo_Count en `test` y en Modo_Block en `production` (parámetro `WafRuleActionMode`, ver [06-waf-seguridad.md](06-waf-seguridad.md)).
+Las cabeceras salen de `headers()` en `next.config.mjs`, y Amplify las aplica en el borde. La CSP es `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'`.
 
 **Procedimiento**
 
-1. Envía una solicitud con un patrón de ataque de ejemplo contra tu propio sitio. Una cadena de script en la consulta activa la regla de XSS del conjunto común:
+1. Abre `https://tienda-ficticia-poc.amplify.app` en un navegador y abre las herramientas de desarrollo.
+2. En **Network**, selecciona el documento principal y revisa las cabeceras de la respuesta: `Strict-Transport-Security`, `Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` y `Permissions-Policy`.
+3. En **Console**, recarga con la caché desactivada y busca mensajes `Refused to ...` o `Content Security Policy`.
+4. Repite con la URL del entorno `preview`.
+5. Desde la terminal, comprueba las cabeceras sin navegador:
+
+   ```bash
+   curl -sSI https://tienda-ficticia-poc.amplify.app/ | grep -iE 'strict-transport|content-security|x-content-type|x-frame|referrer-policy|permissions-policy'
+   ```
+
+**Evidencia esperada**
+
+- Las seis cabeceras están presentes y la CSP coincide con `next.config.mjs`.
+- La consola no muestra ningún error de CSP y la página se ve completa.
+- `curl` a una ruta estática (por ejemplo una imagen de `/_next/static/`) también devuelve las cabeceras, porque Amplify las aplica a los archivos estáticos.
+
+Si la consola muestra un script bloqueado, hay un script en línea. El build debería haber fallado antes en el paso "Sin scripts en línea" (`scripts/check-inline-scripts.mjs`): revisa por qué no lo detectó.
+
+---
+
+## 5. Firewall administrado de Amplify
+
+Toda app Gen 3 tiene el firewall administrado sin costo. Aplica `AWSManagedRulesKnownBadInputsRuleSet`, `AWSManagedRulesAmazonIpReputationList` y `AWSManagedRulesCommonRuleSet`, y enmascara `authorization`, `cookie`, `x-api-key`, `apikey` y `x-amplifygen3-session` en sus registros. No tiene parámetros que cambiar en este proyecto. Ver [06-waf-seguridad.md](06-waf-seguridad.md).
+
+**Procedimiento**
+
+1. Envía una solicitud con un patrón de ataque de ejemplo contra tu propio sitio. Una cadena de script en la consulta coincide con las reglas de XSS del conjunto común:
 
    ```bash
    curl -sS -o /dev/null -w '%{http_code}\n' \
-     "https://<BRANCH>.<APP_ID>.amplifyapp.com/?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E"
+     "https://tienda-ficticia-poc.amplify.app/?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E"
    ```
 
-2. Busca la entrada en el Registro_WAF. El grupo de logs es `aws-waf-logs-gh-amplify-poc-<entorno>` y está en `us-east-1`. En **CloudWatch > Logs Insights**, con ese grupo seleccionado:
+2. Envía una solicitud normal como control y compara los códigos.
+
+**Evidencia esperada**
+
+- La solicitud normal devuelve `200`.
+- La solicitud con el patrón de ataque debería ser rechazada (código `403`). La documentación de Amplify no detalla la acción exacta de cada regla del firewall administrado, así que anota el código real que observes. Si devuelve `200`, no concluyas que el firewall falla: la regla puede no cubrir ese patrón. Prueba otro patrón de la regla `AWSManagedRulesKnownBadInputsRuleSet`.
+- Este firewall no deja un registro propio que puedas consultar en tu cuenta. Si necesitas ver las solicitudes bloqueadas, usa el firewall propio (prueba 6).
+
+---
+
+## 6. Firewall propio (opcional)
+
+Solo aplica si desplegaste `infra/templates/firewall.yaml` y lo asociaste con `aws amplifygen3 app edit --app tienda-ficticia-poc --firewall-web-acl <WEB_ACL_ARN>`. Requiere el plan Pro de Amplify o superior. Hay un único Web ACL por app y cubre todos sus entornos. Vive en `us-east-1`.
+
+Reglas, en orden de prioridad: `GeoAllowOnlyConfiguredCountries` (5, bloquea fuera de `WafAllowedCountries`, por defecto `CO,US`), `AWSManagedRulesAmazonIpReputationList` (10), `AWSManagedRulesCommonRuleSet` (20), `AWSManagedRulesKnownBadInputsRuleSet` (30) y `RateLimitPerIp` (40). La acción de las reglas administradas y de tasa sigue a `WafRuleActionMode`: `COUNT` por defecto y `BLOCK` tras revisar lo contado.
+
+**Procedimiento**
+
+1. Comprueba la asociación:
+
+   ```bash
+   aws amplifygen3 get-app --app tienda-ficticia-poc --region <AWS_REGION> --output json
+   ```
+
+   Busca en la salida el Web ACL asociado. El nombre del campo depende de la versión de la CLI y no se verificó aquí.
+2. Envía la solicitud del patrón de ataque de la prueba 5.
+3. Busca la entrada en el registro `aws-waf-logs-tienda-ficticia-poc` (región `us-east-1`). En **CloudWatch > Logs Insights**:
 
    ```text
    fields @timestamp, action, terminatingRuleId, httpRequest.uri
@@ -180,38 +260,15 @@ Las reglas administradas (`AWSManagedRulesCommonRuleSet`, `AWSManagedRulesKnownB
    ```
 
    Los logs de WAF tardan unos minutos en aparecer.
-
-**Evidencia esperada**
-
-| Entorno | Modo | Código HTTP | Entrada en el Registro_WAF |
-|---|---|---|---|
-| `test` | Modo_Count | `200` | La solicitud pasa y la regla aparece en `nonTerminatingMatchingRules` con acción `COUNT` |
-| `production` | Modo_Block | `403` | `action` = `BLOCK` y la regla en `terminatingRuleId` |
-
-Los encabezados `authorization` y `cookie` salen redactados en el registro. `infra/scripts/verify-waf.sh <entorno>` comprueba también esa redacción.
-
----
-
-## 5. Ráfaga que supera la Regla_Tasa
-
-La regla `RateLimitPerIp` agrega por IP. El umbral y la ventana vienen de `infra/parameters/<entorno>.json` (`WafRateLimitThreshold` y `WafRateLimitWindowSeconds`). Por defecto son 2000 y 1000 solicitudes por 300 s en `test` y `production`.
-
-**Procedimiento**
-
-1. Lee el umbral vigente del entorno:
+4. Para la regla de tasa, lee el umbral vigente y supéralo desde tu IP:
 
    ```bash
-   jq -r '.WafRateLimitThreshold, .WafRateLimitWindowSeconds' infra/parameters/test.json
+   jq -r '.WafRateLimitThreshold, .WafRateLimitWindowSeconds' infra/parameters/firewall.json
+   seq 1 1200 | xargs -P 20 -I{} curl -s -o /dev/null https://tienda-ficticia-poc.amplify.app/
    ```
 
-2. Envía más solicitudes que el umbral desde tu misma IP (ejemplo para un umbral de 2000):
-
-   ```bash
-   seq 1 2500 | xargs -P 20 -I{} curl -s -o /dev/null https://<BRANCH>.<APP_ID>.amplifyapp.com/
-   ```
-
-3. Espera unos minutos. WAF evalúa las reglas de tasa de forma periódica, no al instante.
-4. Busca la regla en el Registro_WAF:
+   El ejemplo supone un umbral de 1000. WAF evalúa las reglas de tasa de forma periódica: espera unos minutos.
+5. Busca la regla en el registro:
 
    ```text
    fields @timestamp, action, terminatingRuleId, httpRequest.clientIp
@@ -222,14 +279,19 @@ La regla `RateLimitPerIp` agrega por IP. El umbral y la ventana vienen de `infra
 
 **Evidencia esperada**
 
-- En `test` (Modo_Count): las solicitudes se cuentan y no se rechazan. Aparece `RateLimitPerIp` con acción `COUNT`.
-- En `production` (Modo_Block): después de superar el umbral, las solicitudes siguientes devuelven `403` y aparece `RateLimitPerIp` con acción `BLOCK`.
-- Pasada la ventana, el bloqueo se levanta solo.
-- Opcional: la alarma `gh-amplify-poc-<entorno>-waf-blocked-requests` pasa a `ALARM` si el total supera `BlockedRequestsAlarmThreshold`.
+| `WafRuleActionMode` | Código HTTP del patrón de ataque | Entrada en el registro |
+|---|---|---|
+| `COUNT` | `200` | La regla aparece en `nonTerminatingMatchingRules` con acción `COUNT` |
+| `BLOCK` | `403` | `action` = `BLOCK` y la regla en `terminatingRuleId` |
+
+- Con `COUNT`, `RateLimitPerIp` se cuenta y no se rechaza. Con `BLOCK`, las solicitudes siguientes al umbral devuelven `403` y el bloqueo se levanta pasada la ventana.
+- Los encabezados `authorization` y `cookie` salen redactados en el registro.
+- Opcional: la alarma `tienda-ficticia-poc-waf-blocked-requests` pasa a `ALARM` si el total supera `BlockedRequestsAlarmThreshold`.
+- Para probar la regla geográfica necesitas una solicitud desde un país fuera de la lista. Usa una VPN o un servicio de pruebas propio. Si no puedes, anota la prueba como no ejecutada.
 
 ---
 
-## 6. Commit con un secreto ficticio
+## 7. Commit con un secreto ficticio
 
 El ejemplo usa una clave de acceso de AWS con forma válida. La muestra se construye en el momento con `printf`. No pegues la clave completa en ningún archivo versionado.
 
@@ -254,55 +316,56 @@ Limpieza: cierra el pull request y elimina la rama `prueba-secreto`. Si el commi
 
 ---
 
-## 7. `deploy-prod` en espera y rama distinta de `main`
+## 8. `deploy-prod` en espera y rama distinta de `main`
 
 **Procedimiento**
 
-1. Con un push a `main`, abre la ejecución de `ci` y espera a que `deploy-test` termine.
+1. Con un push a `main`, abre la ejecución de `ci` y espera a que `deploy-preview` termine.
 2. Abre `deploy-prod`.
 3. En una segunda prueba, lanza `ci` con **Actions > ci > Run workflow** sobre una rama distinta de `main`.
 
 **Evidencia esperada**
 
 - `deploy-prod` muestra "Waiting" y "Review required" hasta que un revisor requerido lo aprueba. Con "Prevent self-review", quien lanzó la ejecución no puede aprobarla.
-- En la ejecución sobre otra rama, `deploy-test` y `deploy-prod` aparecen omitidos (`skipped`) porque la condición `if` exige `refs/heads/main`.
-- La prueba 2b demuestra además que esa rama no puede usar el Environment `production`.
+- En la ejecución manual sobre otra rama, `deploy-preview` y `deploy-prod` aparecen omitidos (`skipped`): `deploy-preview` exige `refs/heads/main` para `push` y `workflow_dispatch`, y `deploy-prod` exige `main`.
+- La prueba 2c demuestra además que esa rama no puede usar el Environment `production`.
 
 ---
 
-## 8. Alarma en `ALARM` con notificación SNS
+## 9. Alarmas en `ALARM` con notificación SNS
 
-Hay tres alarmas por entorno:
+Hay dos alarmas por entorno, definidas en `environment.yaml`:
 
-- `gh-amplify-poc-<entorno>-waf-blocked-requests`
 - `gh-amplify-poc-<entorno>-denied-role-actions`
 - `gh-amplify-poc-<entorno>-unexpected-session-name`
+
+Si desplegaste el firewall propio, existe además `tienda-ficticia-poc-waf-blocked-requests`, en `us-east-1` y con el tópico del stack de `production`.
 
 **Procedimiento**
 
 ```bash
 aws cloudwatch set-alarm-state \
   --region <AWS_REGION> \
-  --alarm-name gh-amplify-poc-test-denied-role-actions \
+  --alarm-name gh-amplify-poc-preview-denied-role-actions \
   --state-value ALARM \
   --state-reason "Prueba de notificacion"
 ```
 
-Repite con las otras dos alarmas y con el entorno `production`.
+Repite con la otra alarma y con el entorno `production`. Para la alarma del firewall usa `--region us-east-1` y el nombre `tienda-ficticia-poc-waf-blocked-requests`.
 
 **Evidencia esperada**
 
-- `aws cloudwatch describe-alarms --alarm-names gh-amplify-poc-test-denied-role-actions --query 'MetricAlarms[0].StateValue'` devuelve `"ALARM"`.
+- `aws cloudwatch describe-alarms --alarm-names gh-amplify-poc-preview-denied-role-actions --query 'MetricAlarms[0].StateValue'` devuelve `"ALARM"`.
 - Las direcciones suscritas reciben un correo del tópico `Alarmas gh-amplify-poc <entorno>`.
 - En unos minutos la alarma vuelve a `OK` por sí sola, porque `TreatMissingData` es `notBreaching`.
 
-Para provocar una alarma real, la prueba 2a genera un `AccessDenied` que suma a `DeniedDeployRoleActions`. La alarma se evalúa por periodos de `RoleAnomalyAlarmPeriodSeconds`.
+Para provocar una alarma real, la prueba 2a genera un `AccessDenied` que suma a `DeniedDeployRoleActions`. El filtro cuenta también las denegaciones de eventos con `eventSource` `amplify*` hechas por el rol. La alarma se evalúa por periodos de `RoleAnomalyAlarmPeriodSeconds`.
 
 ---
 
-## 9. Comparación del SHA-256 del artefacto entre `deploy-test` y `deploy-prod`
+## 10. Comparación del SHA-256 del artefacto entre `deploy-preview` y `deploy-prod`
 
-`build` crea `artifact.zip` y `artifact.zip.sha256` y los publica como `static-artifact`. Cada job de despliegue descarga ese artefacto, ejecuta `sha256sum --check artifact.zip.sha256` y luego imprime la suma. Si la suma no coincide, el job falla antes de desplegar.
+`build` crea `artifact.zip` y `artifact.zip.sha256` y los publica como `amplify-artifact`. Cada ejecución de `deploy.yml` descarga ese artefacto, ejecuta `sha256sum --check artifact.zip.sha256` y luego imprime la suma. Si la suma no coincide, el job falla antes de desplegar.
 
 **Procedimiento**
 
@@ -315,7 +378,7 @@ Para provocar una alarma real, la prueba 2a genera un `AccessDenied` que suma a 
 2. Opcional: descarga el artefacto y recalcula:
 
    ```bash
-   gh run download <RUN_ID> -n static-artifact -D artefacto-verificacion
+   gh run download <RUN_ID> -n amplify-artifact -D artefacto-verificacion
    (cd artefacto-verificacion && sha256sum --check artifact.zip.sha256)
    rm -r artefacto-verificacion
    ```
@@ -325,20 +388,20 @@ Para provocar una alarma real, la prueba 2a genera un `AccessDenied` que suma a 
 **Evidencia esperada**
 
 ```text
-build        <SHA256>  artifact.zip
-deploy-test  artifact.zip: OK
-deploy-test  <SHA256>  artifact.zip
-deploy-prod  artifact.zip: OK
-deploy-prod  <SHA256>  artifact.zip
+build           <SHA256>  artifact.zip
+deploy-preview  artifact.zip: OK
+deploy-preview  <SHA256>  artifact.zip
+deploy-prod     artifact.zip: OK
+deploy-prod     <SHA256>  artifact.zip
 ```
 
 Las tres sumas son idénticas: no hubo recompilación entre entornos.
 
 ---
 
-## 10. La Verificacion_Higiene falla ante una muestra de cada tipo
+## 11. La Verificacion_Higiene falla ante una muestra de cada tipo
 
-El script detecta cinco tipos de Identificador_Sensible: `account-id` (12 dígitos), `arn-account` (ARN con cuenta), `access-key` (AKIA o ASIA con 16 caracteres), `email` (fuera de `example.com`, `example.org`, `example.net` y `users.noreply.github.com`) y `amplify-url` (URL de `amplifyapp.com` con ID real).
+El script detecta cinco tipos de Identificador_Sensible: `account-id` (12 dígitos), `arn-account` (ARN con cuenta), `access-key` (AKIA o ASIA con 16 caracteres), `email` (fuera de `example.com`, `example.org`, `example.net` y `users.noreply.github.com`) y `amplify-url` (URL de `amplifyapp.com`, el dominio de Amplify Hosting, con ID real). Las URL `amplify.app` de Gen 3 no son un tipo sensible.
 
 Las muestras se arman en el momento con `printf` y fragmentos. El documento nunca contiene una muestra completa.
 
@@ -377,7 +440,7 @@ El informe da archivo, línea y tipo. Nunca imprime el valor encontrado.
 
 1. En la misma rama, haz `git add muestras && git commit -m "test: Muestras de higiene"` y `git push -u origin prueba-higiene`. Si push protection rechaza la clave, quita `clave.txt` y repite.
 2. Abre un pull request.
-3. Comprueba que el job `repo-hygiene` falla y que `build` queda omitido.
+3. Comprueba que el job `repo-hygiene` falla y que `build` queda omitido. Sin `build` no hay `deploy-preview`.
 
 **Limpieza**
 
@@ -394,7 +457,9 @@ También puedes revisar el historial local: `node scripts/repo-hygiene.mjs --his
 
 ---
 
-## 11. Un pull request desde un fork no recibe secrets ni Token_OIDC
+## 12. Pull requests: fork y mismo repositorio
+
+### 12a. Pull request desde un fork
 
 **Procedimiento**
 
@@ -405,18 +470,33 @@ También puedes revisar el historial local: `node scripts/repo-hygiene.mjs --his
 
 **Evidencia esperada**
 
-- Los jobs `install`, `unit-test`, `npm-audit`, `codeql`, `dependency-review`, `repo-hygiene` y `build` corren. Los jobs `deploy-test` y `deploy-prod` aparecen omitidos.
+- Los jobs `install`, `unit-test`, `npm-audit`, `codeql`, `dependency-review`, `repo-hygiene` y `build` corren. Los jobs `deploy-preview` y `deploy-prod` aparecen omitidos: la condición exige que la rama de origen sea del mismo repositorio.
 - En "Set up job" de cualquier job, la sección "GITHUB_TOKEN Permissions" muestra solo lectura.
 - El job temporal falla porque GitHub no emite el Token_OIDC a un pull request de un fork (la acción informa que no hay URL de solicitud de token).
 - Ningún secret del Environment se expone: los valores salen vacíos.
 
 El repositorio no usa `pull_request_target`. `repo-hygiene` falla si alguien lo añade a un workflow.
 
+### 12b. Pull request desde una rama del mismo repositorio
+
+**Procedimiento**
+
+1. Abre un pull request desde una rama del propio repositorio con un cambio mínimo.
+2. Espera a que `build` termine.
+
+**Evidencia esperada**
+
+- `deploy-preview` corre y despliega en el entorno `preview`. `deploy-prod` aparece omitido.
+- Un pull request de `dependabot[bot]` no despliega: la condición lo excluye.
+- El token OIDC de ese job tiene `sub` `repo:<GITHUB_ORG>/<GITHUB_REPO>:environment:preview`. Solo el rol de `preview` lo acepta.
+
+Esto significa que el código de un pull request del mismo repositorio se ejecuta con un rol que puede desplegar en `preview`. `production` sigue protegido por `main` y por los revisores del Environment.
+
 ---
 
-## 12. Secrets y variables del Environment dentro del workflow reutilizable
+## 13. Secrets y variables del Environment dentro del workflow reutilizable
 
-`ci.yml` llama a `deploy.yml` con `uses: ./.github/workflows/deploy.yml` y sin bloque `secrets:`. El job interno `deploy` declara `environment: ${{ inputs.environment }}`, y por eso lee `secrets.AWS_ROLE_ARN`, `secrets.AMPLIFY_APP_ID`, `vars.AWS_REGION` y `vars.AMPLIFY_BRANCH_NAME` del Environment de ese job.
+`ci.yml` llama a `deploy.yml` con `uses: ./.github/workflows/deploy.yml` y sin bloque `secrets:`. El job interno `deploy` declara `environment: ${{ inputs.environment }}`, y por eso lee `secrets.AWS_ROLE_ARN`, `vars.AWS_REGION` y `vars.AMPLIFY_APP_NAME` del Environment de ese job.
 
 **Procedimiento**
 
@@ -425,15 +505,16 @@ El repositorio no usa `pull_request_target`. `repo-hygiene` falla si alguien lo 
 
 **Evidencia esperada**
 
-- El paso de credenciales termina sin error y el registro muestra `***` donde iría el ARN, la región y el ID de la app.
+- El paso de credenciales termina sin error y el registro muestra `***` donde iría el ARN del rol.
 - El paso "Registrar trazabilidad" imprime el Nombre_Sesion y la URL de la ejecución, y nada más.
 - Si un valor no llega, el paso falla con una entrada requerida sin valor. El script de despliegue indica solo el nombre de la variable que falta.
+- Mientras exista el paso temporal "Diagnóstico de secrets y variables del Environment" de `deploy.yml`, el log indica `presente` o `VACÍO` para `AWS_ROLE_ARN`, `AWS_REGION` y `AMPLIFY_APP_NAME`, y si el ARN tiene un formato válido. No imprime valores. Ese paso se quitará cuando se resuelva el problema de `role-to-assume` vacío.
 
 **Alternativa si el secret no llegara al job reutilizable.** La alternativa de diseño es declarar los secrets en `on.workflow_call.secrets` de `deploy.yml` y pasarlos desde el job llamador. No está implementada: los secrets de un Environment pertenecen al job que declara ese Environment, y el llamador no lo declara. Solo se adopta si la configuración real lo exige, y obliga a revisar [04-pipeline-github-actions.md](04-pipeline-github-actions.md).
 
 ---
 
-## 13. Revisión de un registro público de ejecución real
+## 14. Revisión de un registro público de ejecución real
 
 Un repositorio público muestra sus logs a cualquier persona. Revisa una ejecución real de `deploy-prod`.
 
@@ -453,21 +534,21 @@ Un repositorio público muestra sus logs a cualquier persona. Revisa una ejecuci
 
 **Evidencia esperada**
 
-- El registro no muestra ID de cuenta, ARN, ID de aplicación ni URL de Amplify. Aparecen como `***` o no aparecen.
-- La página **Deployments** no muestra URL, porque el workflow no define `environment.url`.
+- El registro no muestra ID de cuenta ni ARN. Aparecen como `***` o no aparecen.
+- La página **Deployments** muestra la URL `https://tienda-ficticia-poc.amplify.app`. Es pública y no contiene IDs de cuenta ni de app: el workflow define `environment.url` a propósito.
 - El Nombre_Sesion y la URL de la ejecución sí aparecen. Solo contienen repositorio, run ID y actor, que son públicos.
 - La Verificacion_Higiene sobre el log termina con "sin hallazgos".
 - No hay volcados del entorno ni modo de depuración.
 
 ---
 
-## 14. Marcador sin sustituir en la IaC
+## 15. Marcador sin sustituir en la IaC
 
 **Procedimiento**
 
 ```bash
 cp .env.example .env.local        # sin editar
-infra/scripts/deploy-iac.sh environment test
+infra/scripts/deploy-iac.sh environment preview
 ```
 
 **Evidencia esperada**
@@ -475,9 +556,9 @@ infra/scripts/deploy-iac.sh environment test
 - El script se detiene antes de llamar a CloudFormation con un mensaje como `AWS_REGION conserva un marcador` o `<VARIABLE> conserva un marcador`. Solo nombra la variable.
 - No se crea ningún recurso.
 
-Si defines `AWS_REGION` pero dejas otro valor con forma `<NOMBRE>`, el resultado es el mismo con el nombre de esa variable. Borra `.env.local` o complétalo con tus valores al terminar.
+Si defines `AWS_REGION` pero dejas otro valor con forma `<NOMBRE>`, el resultado es el mismo con el nombre de esa variable. Una variable ya definida en el shell tiene prioridad sobre `.env.local`. Borra `.env.local` o complétalo con tus valores al terminar.
 
-`DRY_RUN=1 infra/scripts/deploy-iac.sh environment test` imprime solo los nombres de los parámetros que se pasarían, sin llamar a AWS.
+`DRY_RUN=1 infra/scripts/deploy-iac.sh environment preview` imprime solo los nombres de los parámetros que se pasarían, sin llamar a AWS.
 
 ---
 
@@ -511,7 +592,7 @@ fields @timestamp, eventSource, eventName, errorCode,
 
 Solo los eventos de la asunción de rol y de Amplify traen el Nombre_Sesion.
 
-Para limitar a la asunción de rol:
+Para limitar a la asunción de rol (`AssumeRoleWithWebIdentity`):
 
 ```text
 fields @timestamp, eventName, errorCode, requestParameters.roleArn, requestParameters.roleSessionName
@@ -520,11 +601,11 @@ fields @timestamp, eventName, errorCode, requestParameters.roleArn, requestParam
 | sort @timestamp asc
 ```
 
-Para limitar a las acciones de Amplify de esa ejecución:
+Para limitar a los eventos de Amplify de esa ejecución. El servicio de Gen 3 usa un `eventSource` que empieza por `amplify` (el mismo patrón `amplify*` que usa el filtro de la alarma `denied-role-actions`):
 
 ```text
-fields @timestamp, eventName, userIdentity.arn, errorCode
-| filter eventSource = 'amplify.amazonaws.com'
+fields @timestamp, eventSource, eventName, userIdentity.arn, errorCode
+| filter eventSource like /^amplify/
 | filter userIdentity.arn like /gh-r<RUN_ID>-/
 | sort @timestamp asc
 ```
@@ -545,7 +626,7 @@ Luego recupera el resultado con `aws logs get-query-results --query-id <QUERY_ID
 1. Abre la ejecución y anota el run ID (`<RUN_ID>`), la hora de inicio y el Nombre_Sesion del paso "Registrar trazabilidad".
 2. Ejecuta la consulta anterior con ese run ID, en una ventana de unos minutos alrededor de la hora de inicio.
 3. Confirma que el evento `AssumeRoleWithWebIdentity` tiene el mismo Nombre_Sesion, `requestParameters.roleArn` del rol del entorno esperado y sin `errorCode`.
-4. Confirma que las acciones de Amplify (`CreateDeployment`, `StartDeployment`, `GetJob`) tienen el mismo Nombre_Sesion en `userIdentity.arn`.
+4. Confirma que los eventos de Amplify (`eventSource` que empieza por `amplify`) tienen el mismo Nombre_Sesion en `userIdentity.arn`. Los nombres de evento exactos (por ejemplo `CreateDeployment`) salen de la primera ejecución real: anótalos aquí cuando los veas.
 5. Compara el `sub` del evento con `repo:<GITHUB_ORG>/<GITHUB_REPO>:environment:<ENTORNO>`.
 
 ### De un evento de CloudTrail a la ejecución de GitHub
@@ -584,7 +665,7 @@ aws sns list-subscriptions-by-topic --region <AWS_REGION> \
 
 - Cada dirección aparece con protocolo `email` y un `SubscriptionArn` real.
 - Si aparece `PendingConfirmation`, abre el correo de AWS Notifications y confirma la suscripción. Revisa también la carpeta de correo no deseado.
-- La prueba 8 termina con un correo recibido por cada dirección confirmada.
+- La prueba 9 termina con un correo recibido por cada dirección confirmada.
 
 ## Si algo falla
 

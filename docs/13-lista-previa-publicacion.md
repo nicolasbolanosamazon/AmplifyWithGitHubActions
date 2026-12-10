@@ -24,7 +24,7 @@ Si hay un solo punto sin cumplir, no publiques.
   Termina con "sin hallazgos en historial de git". El informe da `historial:<commit>:0:author-email` si un autor usa un correo fuera de la lista permitida. Para los demás hallazgos da el archivo, la línea y el tipo. Nunca imprime el valor.
 - [ ] Revisa también los commits de las ramas y de los pull requests que vayan a seguir existiendo.
 
-### 2. Archivos versionados y `dist/`
+### 2. Archivos versionados y salida compilada
 
 - [ ] Verificacion_Higiene sobre los archivos versionados:
 
@@ -36,10 +36,10 @@ Si hay un solo punto sin cumplir, no publiques.
 
   ```bash
   npm run build
-  node scripts/repo-hygiene.mjs --dist dist
+  node scripts/repo-hygiene.mjs --dist .amplify/static
   ```
 
-- [ ] `.gitignore` incluye `.env`, `.env.*` (con la excepción `!.env.example`), `*.local.json`, `*.local.yaml`, `*.local.yml`, `*.local.env`, `cfn-outputs*` y `dist/`.
+- [ ] `.gitignore` incluye `.env`, `.env.*` (con la excepción `!.env.example`), `*.local.json`, `*.local.yaml`, `*.local.yml`, `*.local.env`, `cfn-outputs*`, `.amplify/`, `.next/`, `artifact.zip` y `artifact.zip.sha256`. Confirma con `git check-ignore .amplify .next` que están ignorados.
 - [ ] `.env.example` e `infra/parameters/*.json` contienen solo marcadores y valores no identificadores.
 - [ ] Ningún archivo `.env.local` está versionado: `git ls-files | grep -i '\.env'` solo muestra `.env.example`.
 
@@ -63,7 +63,7 @@ Revisa a mano lo que ya hay en el repositorio. Todo pasa a ser público:
 - [ ] **Ramas** distintas de `main`: `git branch -r`. Borra las que no necesites.
 - [ ] **Tags**: `git tag -l`.
 - [ ] **Releases** y sus archivos adjuntos.
-- [ ] **Ejecuciones de Actions**: abre algunas, sobre todo las de despliegue, y busca ID de cuenta, ARN, ID de app o URL. Borra las que no quieras mostrar:
+- [ ] **Ejecuciones de Actions**: abre algunas, sobre todo las de despliegue, y busca ID de cuenta o ARN. Las URL `amplify.app` y el nombre de la app son públicos por diseño. Borra las que no quieras mostrar:
 
   ```bash
   gh run list --limit 100
@@ -91,7 +91,10 @@ Revisa a mano lo que ya hay en el repositorio. Todo pasa a ser público:
 
 - [ ] Todos los valores de la cuenta están en Variables_Entorno, Secrets_Entorno o Parametros_Despliegue_IaC. Ver [12-valores-y-datos-sensibles.md](12-valores-y-datos-sensibles.md).
 - [ ] **No hay secrets ni variables a nivel de repositorio**. Revisa **Settings > Secrets and variables > Actions** y las dos pestañas, "Secrets" y "Variables". Deben estar vacías. Los valores van en **Settings > Environments > `<entorno>`**.
-- [ ] Los Secrets de los Environments `test` y `production` son `AWS_ROLE_ARN` y `AMPLIFY_APP_ID`. Las Variables son `AWS_REGION` y `AMPLIFY_BRANCH_NAME`.
+- [ ] Los Environments son `preview` y `production`. El único Secret de cada uno es `AWS_ROLE_ARN`. Las Variables son `AWS_REGION` y `AMPLIFY_APP_NAME`.
+- [ ] `environment.url` publica solo URL `amplify.app`, sin IDs de cuenta ni de app. Comprueba la página **Deployments** del repositorio.
+- [ ] Si quitaste el paso temporal "Diagnóstico de secrets y variables del Environment" de `deploy.yml`, confirma que ya no está. Mientras exista, solo imprime `presente` o `VACÍO`, nunca valores.
+- [ ] La app de Amplify (`aws amplifygen3 create`) está creada y `amplify.jsonc` no contiene valores de la cuenta.
 - [ ] Los workflows no usan `AWS_ACCESS_KEY_ID` ni `AWS_SECRET_ACCESS_KEY`. No existe ninguna clave de acceso IAM para este proyecto.
 - [ ] En **Settings > Actions > General**, "Fork pull request workflows from outside collaborators" está en "Require approval for all outside collaborators" y los permisos por defecto de `GITHUB_TOKEN` son de solo lectura.
 
@@ -119,7 +122,7 @@ Haz esto, en este orden y antes de hacer público el repositorio:
    | Valor expuesto | Acción |
    |---|---|
    | Clave de acceso IAM | En **IAM > Users > Security credentials**, desactívala y elimínala. Revisa el uso con CloudTrail. Crea una nueva solo si hace falta. No es el caso de este proyecto |
-   | ARN del rol o ID de aplicación | Recrea los recursos: elimina el stack del entorno (ver [11-limpieza-recursos.md](11-limpieza-recursos.md)), despliégalo de nuevo con `infra/scripts/deploy-iac.sh environment <entorno>` y carga los valores nuevos en el Environment. El ID de la app cambia al recrearla |
+   | ARN del rol de despliegue | Recrea el rol: elimina el stack del entorno (ver [11-limpieza-recursos.md](11-limpieza-recursos.md)), despliégalo de nuevo con `infra/scripts/deploy-iac.sh environment <entorno>` y carga el `AWS_ROLE_ARN` nuevo en el Environment. La app de Amplify no hace falta recrearla |
    | ID de cuenta | No se rota. Evalúa el riesgo con tu equipo de seguridad. Si el ID no debe asociarse al repositorio, usa una cuenta distinta para el piloto |
    | Correo | Cambia al correo `noreply`. No se puede retirar del historial publicado |
    | Nombre del grupo de logs del trail | Es un nombre generado, sin ID de cuenta. Recréalo solo si tu política lo exige |
