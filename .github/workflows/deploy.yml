@@ -62,6 +62,27 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           ACTOR: ${{ github.actor }}
 
+      # TEMPORAL (diagnóstico): indica solo si cada valor del Environment llega al job. No imprime valores.
+      # Eliminar cuando se resuelva el problema de role-to-assume vacío.
+      - name: Diagnóstico de secrets y variables del Environment
+        run: |
+          check() { if [ -n "$2" ]; then echo "$1: presente"; else echo "$1: VACÍO"; fi; }
+          echo "Environment solicitado: ${TARGET_ENVIRONMENT}"
+          check AWS_ROLE_ARN "${ROLE_ARN}"
+          check AMPLIFY_APP_ID "${APP_ID}"
+          check AWS_REGION "${REGION}"
+          check AMPLIFY_BRANCH_NAME "${BRANCH_NAME}"
+          if printf '%s' "${ROLE_ARN}" | grep -Eq '^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$'; then
+            echo "AWS_ROLE_ARN: formato válido"
+          else
+            echo "AWS_ROLE_ARN: formato NO válido (vacío, espacios o salto de línea)"
+          fi
+        env:
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+          ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+          APP_ID: ${{ secrets.AMPLIFY_APP_ID }}
+          REGION: ${{ vars.AWS_REGION }}
+          BRANCH_NAME: ${{ vars.AMPLIFY_BRANCH_NAME }}
       - name: Credenciales de AWS por OIDC
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
