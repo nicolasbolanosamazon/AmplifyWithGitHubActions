@@ -8,6 +8,7 @@
   "GitHubProtectedRef": "refs/heads/main",
   "MaxSessionDurationSeconds": "3600",
   "WafRuleActionMode": "BLOCK",
+  "WafAllowedCountries": "CO,US",
   "WafRateLimitThreshold": "1000",
   "WafRateLimitWindowSeconds": "300",
   "WafLogRetentionDays": "90",

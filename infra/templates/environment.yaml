@@ -14,7 +14,7 @@ Metadata:
       - Label: { default: 'GitHub (valores suministrados en el despliegue, nunca versionados)' }
         Parameters: [GitHubOrg, GitHubRepo, GitHubRepositoryOwnerId, GitHubRepositoryId, GitHubEnvironmentName, GitHubProtectedRef, GitHubIssuerUrl, GitHubAudience, MaxSessionDurationSeconds]
       - Label: { default: Firewall }
-        Parameters: [WafRuleActionMode, WafRateLimitThreshold, WafRateLimitWindowSeconds, WafExcludedRules, WafLogRetentionDays]
+        Parameters: [WafRuleActionMode, WafAllowedCountries, WafRateLimitThreshold, WafRateLimitWindowSeconds, WafExcludedRules, WafLogRetentionDays]
       - Label: { default: Alarmas y notificaciones }
         Parameters: [BlockedRequestsAlarmThreshold, BlockedRequestsAlarmPeriodSeconds, RoleAnomalyAlarmThreshold, RoleAnomalyAlarmPeriodSeconds, NotificationEmails, CloudTrailLogGroupName]
 
@@ -67,6 +67,14 @@ Parameters:
     Type: String
     Description: COUNT cuenta y registra; BLOCK bloquea con HTTP 403.
     AllowedValues: [COUNT, BLOCK]
+  WafAllowedCountries:
+    Type: String
+    Default: 'CO,US'
+    Description: >-
+      Códigos de país ISO 3166-1 alfa-2, separados por comas, desde los que se permite el tráfico.
+      Las solicitudes de cualquier otro país se bloquean siempre (HTTP 403), en todos los entornos, con independencia de WafRuleActionMode.
+    AllowedPattern: '^[A-Z]{2}(,[A-Z]{2}){0,49}$'
+    ConstraintDescription: Lista de 1 a 50 códigos de país de dos letras mayúsculas, separados por comas y sin espacios.
   WafRateLimitThreshold:
     Type: Number
     Description: Solicitudes por IP dentro de la ventana de evaluación.
@@ -268,6 +276,18 @@ Resources:
         SampledRequestsEnabled: true
         MetricName: !Sub 'gh-amplify-poc-${EnvironmentName}'
       Rules:
+        - Name: GeoAllowOnlyConfiguredCountries
+          Priority: 5
+          Action: { Block: {} }
+          Statement:
+            NotStatement:
+              Statement:
+                GeoMatchStatement:
+                  CountryCodes: !Split [',', !Ref WafAllowedCountries]
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: true
+            MetricName: geo-allow-list
         - Name: AWSManagedRulesAmazonIpReputationList
           Priority: 10
           OverrideAction: !If [IsBlockMode, { None: {} }, { Count: {} }]

@@ -74,6 +74,25 @@ describe('deploy-iac.sh (DRY_RUN=1)', () => {
     }
   });
 
+  it('environment pasa WafAllowedCountries desde el archivo de parámetros', () => {
+    for (const env of ['test', 'production']) {
+      expect(run(['environment', env]).lines).toContain('WafAllowedCountries');
+    }
+  });
+  it('el Web ACL tiene una regla geográfica de prioridad 5 que bloquea lo que no está en WafAllowedCountries', () => {
+    const tpl = loadTemplate(join(ROOT, 'infra', 'templates', 'environment.yaml'));
+    const rules = tpl.Resources.WebAcl.Properties.Rules;
+    const geo = rules.find((r) => r.Statement?.NotStatement?.Statement?.GeoMatchStatement);
+    expect(geo).toBeDefined();
+    expect(geo.Priority).toBe(5);
+    expect(geo.Action).toEqual({ Block: {} });
+    expect(Math.min(...rules.map((r) => r.Priority))).toBe(5);
+    expect(tpl.Parameters.WafAllowedCountries.Default).toBe('CO,US');
+    for (const env of ['test', 'production']) {
+      const p = JSON.parse(readFileSync(join(ROOT, 'infra', 'parameters', `${env}.json`), 'utf8'));
+      expect(p.WafAllowedCountries).toBe('CO,US');
+    }
+  });
   it.each(['GH_ORG', 'GH_REPOSITORY_ID', 'NOTIFICATION_EMAILS', 'CLOUDTRAIL_LOG_GROUP_NAME'])(
     'con %s vacía o con marcador falla e imprime solo el nombre',
     (name) => {

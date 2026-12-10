@@ -61,6 +61,16 @@ rate_mode="$(echo "${acl}" | jq -r '.WebACL.Rules[] | select(.Statement.RateBase
 want_rate="$([[ "${EXPECTED_MODE}" == "BLOCK" ]] && echo Block || echo Count)"
 [[ "${rate_mode}" == "${want_rate}" ]] && check "Modo de la Regla_Tasa = ${EXPECTED_MODE}" ok || check "Modo de la Regla_Tasa = ${EXPECTED_MODE}" no
 
+# 2b) Regla geográfica: solo se permiten los países de WafAllowedCountries.
+EXPECTED_COUNTRIES="$(jq -r '.WafAllowedCountries // empty' "infra/parameters/${ENV_NAME}.json" | tr ',' '\n' | sort | paste -sd, -)"
+geo_rule="$(echo "${acl}" | jq -c '[.WebACL.Rules[] | select(.Statement.NotStatement.Statement.GeoMatchStatement != null)] | .[0] // empty')"
+[[ -n "${geo_rule}" ]] && check "Regla geográfica presente" ok || check "Regla geográfica presente" no
+if [[ -n "${geo_rule}" ]]; then
+  actual_countries="$(echo "${geo_rule}" | jq -r '.Statement.NotStatement.Statement.GeoMatchStatement.CountryCodes | sort | join(",")')"
+  [[ "${actual_countries}" == "${EXPECTED_COUNTRIES}" ]] && check "Países permitidos = ${EXPECTED_COUNTRIES}" ok || check "Países permitidos = ${EXPECTED_COUNTRIES}" no
+  geo_mode="$(echo "${geo_rule}" | jq -r '.Action | keys[0]')"
+  [[ "${geo_mode}" == "Block" ]] && check "Modo de la regla geográfica = BLOCK (siempre)" ok || check "Modo de la regla geográfica = BLOCK (siempre)" no
+fi
 # 3) Registro_WAF habilitado.
 logging="$(aws wafv2 get-logging-configuration --region us-east-1 --resource-arn "${WEB_ACL_ARN}" \
   --query 'LoggingConfiguration.RedactedFields[].SingleHeader.Name' --output text 2>/dev/null || true)"
