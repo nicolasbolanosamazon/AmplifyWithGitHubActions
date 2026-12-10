@@ -53,7 +53,8 @@ const WORKFLOW_RULES = [
   ['debug-flag', /(^|\s)--debug\b/],
   ['printenv', /\bprintenv\b/],
   ['actions-debug', /\bACTIONS_(STEP|RUNNER)_DEBUG\b/],
-  ['vite-secret', /\bVITE_[A-Za-z0-9_]*\s*[:=].*\b(secrets|vars)\./],
+  // Variables que el build incrusta en el bundle público (Next.js y Vite).
+  ['public-env-secret', /\b(NEXT_PUBLIC|VITE)_[A-Za-z0-9_]*\s*[:=].*\b(secrets|vars)\./],
   ['static-aws-keys', /\bAWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)\b/],
 ];
 

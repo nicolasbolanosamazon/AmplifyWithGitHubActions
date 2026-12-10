@@ -1,0 +1,191 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  OPCIONAL. Firewall propio (custom firewall) para la app de AWS Amplify (Gen 3). Sin esta plantilla,
+  el Amplify managed firewall ya protege la app con las tres reglas administradas de AWS
+  (IP reputation, Core rule set y Known bad inputs) y Shield Standard, sin costo ni configuración.
+  Úsala solo para reglas que el firewall administrado no ofrece: lista de países permitidos y límite
+  de tasa por IP. Requiere el plan Pro de Amplify o superior. Un Web ACL de ámbito CLOUDFRONT en
+  us-east-1, dedicado a una sola app, aplica a TODOS sus entornos (preview y production).
+  Después de desplegarla, asócialo con `aws amplifygen3 app edit --firewall-web-acl <WebAclArn>`.
+
+Parameters:
+  AmplifyAppName:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9._-]{0,39}$'
+  WafRuleActionMode:
+    Type: String
+    Description: >-
+      COUNT cuenta y registra; BLOCK bloquea con HTTP 403. Se aplica a los grupos administrados y a la
+      regla de tasa. Empieza en COUNT, revisa el registro y pasa a BLOCK (docs/06-waf-seguridad.md).
+    AllowedValues: [COUNT, BLOCK]
+    Default: COUNT
+  WafAllowedCountries:
+    Type: String
+    Default: 'CO,US'
+    Description: >-
+      Códigos de país ISO 3166-1 alfa-2, separados por comas, desde los que se permite el tráfico.
+      Las solicitudes de cualquier otro país se bloquean siempre (HTTP 403), con independencia de WafRuleActionMode.
+    AllowedPattern: '^[A-Z]{2}(,[A-Z]{2}){0,49}$'
+    ConstraintDescription: Lista de 1 a 50 códigos de país de dos letras mayúsculas, separados por comas y sin espacios.
+  WafRateLimitThreshold:
+    Type: Number
+    Default: 1000
+    Description: Solicitudes por IP dentro de la ventana de evaluación.
+    MinValue: 10
+    MaxValue: 2000000000
+  WafRateLimitWindowSeconds:
+    Type: Number
+    Default: 300
+    AllowedValues: [60, 120, 300, 600]
+  WafLogRetentionDays:
+    Type: Number
+    Default: 90
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731]
+  BlockedRequestsAlarmThreshold:
+    Type: Number
+    Default: 50
+    MinValue: 1
+  BlockedRequestsAlarmPeriodSeconds:
+    Type: Number
+    Default: 300
+    AllowedValues: [60, 300, 900, 3600]
+  NotificationTopicArn:
+    Type: String
+    Description: Salida NotificationTopicArn del stack de environment.yaml de production (misma región us-east-1).
+    AllowedPattern: '^arn:aws[a-z-]*:sns:us-east-1:[0-9]{12}:[A-Za-z0-9_-]{1,256}$'
+  ProjectTag:
+    Type: String
+    Default: github-amplify-poc
+    AllowedPattern: '^[A-Za-z0-9_.-]{1,64}$'
+
+Rules:
+  SoloUsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
+        AssertDescription: >-
+          El firewall propio de Amplify debe ser un Web ACL de ámbito CLOUDFRONT, que solo puede crearse en us-east-1.
+
+Conditions:
+  IsBlockMode: !Equals [!Ref WafRuleActionMode, BLOCK]
+
+Resources:
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: !Sub '${AmplifyAppName}-firewall'
+      Scope: CLOUDFRONT
+      Description: !Sub 'Firewall propio de la app ${AmplifyAppName}'
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        CloudWatchMetricsEnabled: true
+        SampledRequestsEnabled: true
+        MetricName: !Sub '${AmplifyAppName}-firewall'
+      Rules:
+        - Name: GeoAllowOnlyConfiguredCountries
+          Priority: 5
+          Action: { Block: {} }
+          Statement:
+            NotStatement:
+              Statement:
+                GeoMatchStatement:
+                  CountryCodes: !Split [',', !Ref WafAllowedCountries]
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: true
+            MetricName: geo-allow-list
+        - Name: AWSManagedRulesAmazonIpReputationList
+          Priority: 10
+          OverrideAction: !If [IsBlockMode, { None: {} }, { Count: {} }]
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesAmazonIpReputationList
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: true
+            MetricName: ip-reputation
+        - Name: AWSManagedRulesCommonRuleSet
+          Priority: 20
+          OverrideAction: !If [IsBlockMode, { None: {} }, { Count: {} }]
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesCommonRuleSet
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: true
+            MetricName: common-rule-set
+        - Name: AWSManagedRulesKnownBadInputsRuleSet
+          Priority: 30
+          OverrideAction: !If [IsBlockMode, { None: {} }, { Count: {} }]
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesKnownBadInputsRuleSet
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: true
+            MetricName: known-bad-inputs
+        - Name: RateLimitPerIp
+          Priority: 40
+          Action: !If [IsBlockMode, { Block: {} }, { Count: {} }]
+          Statement:
+            RateBasedStatement:
+              Limit: !Ref WafRateLimitThreshold
+              EvaluationWindowSec: !Ref WafRateLimitWindowSeconds
+              AggregateKeyType: IP
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: true
+            MetricName: rate-limit-per-ip
+      Tags:
+        - Key: project
+          Value: !Ref ProjectTag
+
+  # Registro_WAF: el nombre debe empezar por aws-waf-logs-.
+  WafLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub 'aws-waf-logs-${AmplifyAppName}'
+      RetentionInDays: !Ref WafLogRetentionDays
+      Tags:
+        - Key: project
+          Value: !Ref ProjectTag
+
+  WafLogging:
+    Type: AWS::WAFv2::LoggingConfiguration
+    Properties:
+      ResourceArn: !GetAtt WebAcl.Arn
+      LogDestinationConfigs:
+        - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WafLogGroup}'
+      RedactedFields:
+        - SingleHeader:
+            Name: authorization
+        - SingleHeader:
+            Name: cookie
+
+  BlockedRequestsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AmplifyAppName}-waf-blocked-requests'
+      AlarmDescription: Pico de solicitudes bloqueadas por el firewall propio de la app.
+      Namespace: AWS/WAFV2
+      MetricName: BlockedRequests
+      Dimensions:
+        - Name: WebACL
+          Value: !Sub '${AmplifyAppName}-firewall'
+        - Name: Rule
+          Value: ALL
+      Statistic: Sum
+      Period: !Ref BlockedRequestsAlarmPeriodSeconds
+      EvaluationPeriods: 1
+      Threshold: !Ref BlockedRequestsAlarmThreshold
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref NotificationTopicArn]
+
+Outputs:
+  WebAclArn:
+    Description: Pasar a `aws amplifygen3 app edit --firewall-web-acl`. No se exporta.
+    Value: !GetAtt WebAcl.Arn

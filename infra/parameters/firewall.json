@@ -1,0 +1,11 @@
+{
+  "AmplifyAppName": "tienda-ficticia-poc",
+  "WafRuleActionMode": "COUNT",
+  "WafAllowedCountries": "CO,US",
+  "WafRateLimitThreshold": "1000",
+  "WafRateLimitWindowSeconds": "300",
+  "WafLogRetentionDays": "90",
+  "BlockedRequestsAlarmThreshold": "50",
+  "BlockedRequestsAlarmPeriodSeconds": "300",
+  "ProjectTag": "github-amplify-poc"
+}

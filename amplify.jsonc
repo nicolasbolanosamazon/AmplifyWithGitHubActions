@@ -1,0 +1,20 @@
+// Configuración de la app de AWS Amplify (Gen 3). Ver docs/03-despliegue-infraestructura.md.
+// - El pipeline compila en GitHub Actions y despliega la salida con `aws amplifygen3 deploy --prebuilt`.
+// - `deploy.build` ejecuta `next build --webpack`; el adaptador nativo de Amplify (adapterPath en
+//   next.config.mjs) escribe la salida desplegable en `.amplify`. Se usa webpack porque la salida de
+//   Turbopack incluye un script en línea que la Content-Security-Policy bloquearía.
+// - Sin bloque `backend`: el sitio no tiene base de datos ni inicio de sesión.
+// - Este archivo no contiene valores de la cuenta. El nombre de la app es público
+//   (forma parte de la URL https://<nombre>.amplify.app).
+{
+  "name": "tienda-ficticia-poc",
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build",
+    "output_directory": ".amplify"
+  },
+  "env": {
+    "production": {},
+    "preview": {}
+  }
+}

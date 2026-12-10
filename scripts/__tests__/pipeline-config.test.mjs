@@ -25,9 +25,9 @@ describe('ci.yml', () => {
     expect(deploy.permissions).toEqual({ contents: 'read' });
   });
 
-  it('solo deploy-test y deploy-prod conceden id-token: write', () => {
+  it('solo deploy-preview y deploy-prod conceden id-token: write', () => {
     for (const [name, job] of Object.entries(ci.jobs)) {
-      if (name === 'deploy-test' || name === 'deploy-prod') {
+      if (name === 'deploy-preview' || name === 'deploy-prod') {
         expect(job.permissions).toEqual({ 'id-token': 'write', contents: 'read' });
       } else {
         expect(job.permissions?.['id-token']).toBeUndefined();
@@ -36,7 +36,7 @@ describe('ci.yml', () => {
   });
 
   it.each([
-    ['deploy-test', 'test', 'deploy-test'],
+    ['deploy-preview', 'preview', 'deploy-preview'],
     ['deploy-prod', 'production', 'deploy-prod'],
   ])('%s llama a deploy.yml con claves admitidas', (name, environment, group) => {
     const job = ci.jobs[name];
@@ -49,19 +49,27 @@ describe('ci.yml', () => {
     expect(job.if).toMatch(MAIN_ONLY);
   });
 
-  it('deploy-prod depende de deploy-test', () => {
-    expect([].concat(ci.jobs['deploy-prod'].needs)).toContain('deploy-test');
+  it('deploy-prod depende de deploy-preview y solo corre en main', () => {
+    expect([].concat(ci.jobs['deploy-prod'].needs)).toContain('deploy-preview');
+    expect(ci.jobs['deploy-prod'].if).not.toMatch(/pull_request/);
   });
 
-  it('build no declara environment, no usa secrets ni vars y solo usa VITE_COMMIT_SHA', () => {
+  it('deploy-preview en pull requests excluye forks y Dependabot', () => {
+    const cond = ci.jobs['deploy-preview'].if;
+    expect(cond).toContain('github.event.pull_request.head.repo.full_name == github.repository');
+    expect(cond).toContain("github.actor != 'dependabot[bot]'");
+  });
+
+  it('build no declara environment, no usa secrets ni vars y solo usa NEXT_PUBLIC_COMMIT_SHA', () => {
     const build = ci.jobs.build;
     expect(build.environment).toBeUndefined();
     expect([].concat(build.needs)).toEqual(expect.arrayContaining(['unit-test', 'security-gate', 'repo-hygiene']));
     const text = JSON.stringify(build);
     expect(text).not.toMatch(/secrets\./);
     expect(text).not.toMatch(/vars\./);
-    const vite = [...text.matchAll(/VITE_[A-Z0-9_]+/g)].map((m) => m[0]);
-    expect(new Set(vite)).toEqual(new Set(['VITE_COMMIT_SHA']));
+    const pub = [...text.matchAll(/NEXT_PUBLIC_[A-Z0-9_]+/g)].map((m) => m[0]);
+    expect(new Set(pub)).toEqual(new Set(['NEXT_PUBLIC_COMMIT_SHA']));
+    expect(text).toContain('check-inline-scripts.mjs');
   });
 
   it('no usa pull_request_target', () => {
@@ -77,8 +85,8 @@ describe('ci.yml', () => {
 describe('deploy.yml', () => {
   const job = deploy.jobs.deploy;
 
-  it('declara el environment a partir del input y sin url', () => {
-    expect(job.environment).toEqual({ name: '${{ inputs.environment }}' });
+  it('declara el environment a partir del input, con la URL de Amplify Gen 3', () => {
+    expect(job.environment).toEqual({ name: '${{ inputs.environment }}', url: '${{ steps.deploy.outputs.environment_url }}' });
     expect(deploy.on.workflow_call.outputs).toBeUndefined();
     expect(job.outputs).toBeUndefined();
   });
@@ -89,8 +97,15 @@ describe('deploy.yml', () => {
 
   it('si declara concurrency, no reutiliza los grupos de los llamadores', () => {
     if (job.concurrency) {
-      expect(['deploy-test', 'deploy-prod']).not.toContain(job.concurrency.group);
+      expect(['deploy-preview', 'deploy-prod']).not.toContain(job.concurrency.group);
     }
+  });
+
+  it('despliega con aws amplifygen3 --prebuilt y --env explícito', () => {
+    const step = job.steps.find((s) => s.id === 'deploy');
+    expect(step.run).toContain('amplify-deploy.mjs');
+    expect(step.env.AMPLIFY_ENV).toBe('${{ inputs.environment }}');
+    expect(step.env.AMPLIFY_APP_NAME).toBe('${{ vars.AMPLIFY_APP_NAME }}');
   });
 
   it('configura credenciales con OIDC, sesión de 3600 s y enmascarado de cuenta', () => {

@@ -1,27 +1,37 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  Entorno de la prueba de concepto (test o production): aplicación y rama de Amplify Hosting con
-  despliegue manual, rol de despliegue OIDC de mínimo privilegio, Firewall_Amplify (AWS WAF),
-  Registro_WAF, Alarmas_Seguridad y Topico_Notificaciones. La misma plantilla sirve para los dos
-  entornos; solo cambian los parámetros. Ningún identificador de cuenta se escribe en esta plantilla:
-  se usan los pseudo parámetros AWS::AccountId, AWS::Partition y AWS::Region.
+  Entorno de AWS Amplify (Gen 3) de la prueba de concepto (preview o production): rol de despliegue
+  OIDC de mínimo privilegio para GitHub Actions, Topico_Notificaciones y Alarmas_Seguridad sobre
+  CloudTrail. La app de Amplify y sus entornos los crea `aws amplifygen3 create` (Amplify Gen 3 no
+  tiene recursos de CloudFormation). La misma plantilla sirve para los dos entornos; solo cambian los
+  parámetros. Ningún identificador de cuenta se escribe en esta plantilla: se usan los pseudo
+  parámetros AWS::AccountId, AWS::Partition y AWS::Region.
 
 Metadata:
+  # cfn-lint todavía no conoce el prefijo de servicio amplifygen3 (AWS Amplify Gen 3), que sí figura en la
+  # Service Authorization Reference. W3037 solo valida nombres de acciones IAM.
+  cfn-lint:
+    config:
+      ignore_checks: [W3037]
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label: { default: Entorno }
-        Parameters: [EnvironmentName, ProjectTag, EnvironmentTag]
+        Parameters: [EnvironmentName, AmplifyAppName, ProjectTag, EnvironmentTag]
       - Label: { default: 'GitHub (valores suministrados en el despliegue, nunca versionados)' }
         Parameters: [GitHubOrg, GitHubRepo, GitHubRepositoryOwnerId, GitHubRepositoryId, GitHubEnvironmentName, GitHubProtectedRef, GitHubIssuerUrl, GitHubAudience, MaxSessionDurationSeconds]
-      - Label: { default: Firewall }
-        Parameters: [WafRuleActionMode, WafAllowedCountries, WafRateLimitThreshold, WafRateLimitWindowSeconds, WafExcludedRules, WafLogRetentionDays]
       - Label: { default: Alarmas y notificaciones }
-        Parameters: [BlockedRequestsAlarmThreshold, BlockedRequestsAlarmPeriodSeconds, RoleAnomalyAlarmThreshold, RoleAnomalyAlarmPeriodSeconds, NotificationEmails, CloudTrailLogGroupName]
+        Parameters: [RoleAnomalyAlarmThreshold, RoleAnomalyAlarmPeriodSeconds, NotificationEmails, CloudTrailLogGroupName]
 
 Parameters:
   EnvironmentName:
     Type: String
-    AllowedValues: [test, production]
+    Description: Entorno de Amplify (Gen 3). preview recibe los pull requests y main; production, main con aprobación.
+    AllowedValues: [preview, production]
+  AmplifyAppName:
+    Type: String
+    Description: Nombre de la app de Amplify (Gen 3), el mismo de amplify.jsonc.
+    AllowedPattern: '^[a-z0-9][a-z0-9._-]{0,39}$'
+    ConstraintDescription: Letras minúsculas, dígitos, ".", "_" y "-", empezando por letra o dígito; máximo 40.
   GitHubIssuerUrl:
     Type: String
     Default: https://token.actions.githubusercontent.com
@@ -52,8 +62,8 @@ Parameters:
     ConstraintDescription: Solo dígitos.
   GitHubEnvironmentName:
     Type: String
-    Description: Nombre del GitHub Environment (claims sub y environment).
-    AllowedValues: [test, production]
+    Description: Nombre del GitHub Environment (claims sub y environment). Coincide con el entorno de Amplify.
+    AllowedValues: [preview, production]
   GitHubProtectedRef:
     Type: String
     Default: refs/heads/main
@@ -63,44 +73,6 @@ Parameters:
     Default: 3600
     Description: Duración máxima de sesión del rol (IAM exige al menos 3600; el requisito exige 3600 o menos).
     AllowedValues: [3600]
-  WafRuleActionMode:
-    Type: String
-    Description: COUNT cuenta y registra; BLOCK bloquea con HTTP 403.
-    AllowedValues: [COUNT, BLOCK]
-  WafAllowedCountries:
-    Type: String
-    Default: 'CO,US'
-    Description: >-
-      Códigos de país ISO 3166-1 alfa-2, separados por comas, desde los que se permite el tráfico.
-      Las solicitudes de cualquier otro país se bloquean siempre (HTTP 403), en todos los entornos, con independencia de WafRuleActionMode.
-    AllowedPattern: '^[A-Z]{2}(,[A-Z]{2}){0,49}$'
-    ConstraintDescription: Lista de 1 a 50 códigos de país de dos letras mayúsculas, separados por comas y sin espacios.
-  WafRateLimitThreshold:
-    Type: Number
-    Description: Solicitudes por IP dentro de la ventana de evaluación.
-    MinValue: 10
-    MaxValue: 2000000000
-  WafRateLimitWindowSeconds:
-    Type: Number
-    Default: 300
-    AllowedValues: [60, 120, 300, 600]
-  WafExcludedRules:
-    Type: String
-    Default: ''
-    Description: >-
-      Opcional. Hasta 3 nombres de reglas de AWSManagedRulesCommonRuleSet, separados por comas,
-      que pasan a contar en lugar de bloquear. Cada exclusión debe justificarse por escrito en docs/06.
-    AllowedPattern: '^$|^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+){0,2}$'
-  WafLogRetentionDays:
-    Type: Number
-    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731]
-  BlockedRequestsAlarmThreshold:
-    Type: Number
-    MinValue: 1
-  BlockedRequestsAlarmPeriodSeconds:
-    Type: Number
-    Default: 300
-    AllowedValues: [60, 300, 900, 3600]
   RoleAnomalyAlarmThreshold:
     Type: Number
     MinValue: 1
@@ -131,12 +103,6 @@ Parameters:
     AllowedPattern: '^[A-Za-z0-9_.-]{0,64}$'
 
 Rules:
-  SoloUsEast1:
-    Assertions:
-      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
-        AssertDescription: >-
-          Esta plantilla debe desplegarse en us-east-1: el Web ACL de ámbito CLOUDFRONT que protege
-          Amplify Hosting solo puede crearse en esa región.
   EntornoCoherente:
     Assertions:
       - Assert: !Equals [!Ref EnvironmentName, !Ref GitHubEnvironmentName]
@@ -144,70 +110,23 @@ Rules:
 
 Conditions:
   IsProduction: !Equals [!Ref EnvironmentName, production]
-  IsBlockMode: !Equals [!Ref WafRuleActionMode, BLOCK]
   HasEnvironmentTag: !Not [!Equals [!Ref EnvironmentTag, '']]
-  HasExcluded0: !Not [!Equals [!Select [0, !Split [',', !Sub '${WafExcludedRules},,,']], '']]
-  HasExcluded1: !Not [!Equals [!Select [1, !Split [',', !Sub '${WafExcludedRules},,,']], '']]
-  HasExcluded2: !Not [!Equals [!Select [2, !Split [',', !Sub '${WafExcludedRules},,,']], '']]
   HasEmail0: !Not [!Equals [!Select [0, !Split [',', !Sub '${NotificationEmails},,,']], '']]
   HasEmail1: !Not [!Equals [!Select [1, !Split [',', !Sub '${NotificationEmails},,,']], '']]
   HasEmail2: !Not [!Equals [!Select [2, !Split [',', !Sub '${NotificationEmails},,,']], '']]
 
 Resources:
   # ---------------------------------------------------------------------------
-  # Amplify Hosting: aplicación sin conexión Git y rama con despliegue manual.
-  # ---------------------------------------------------------------------------
-  AmplifyApp:
-    Type: AWS::Amplify::App
-    Properties:
-      Name: !Sub 'gh-amplify-poc-${EnvironmentName}'
-      Description: !Sub 'Sitio estático ficticio de la prueba de concepto (${EnvironmentName}).'
-      Platform: WEB
-      # Cabeceras_Seguridad (Requirement 13). Amplify redirige HTTP a HTTPS por defecto;
-      # la Verificacion_Postdespliegue (scripts/verify-headers.mjs) lo comprueba en cada despliegue.
-      CustomHeaders: |
-        customHeaders:
-          - pattern: '**'
-            headers:
-              - key: 'Strict-Transport-Security'
-                value: 'max-age=31536000; includeSubDomains'
-              - key: 'Content-Security-Policy'
-                value: "default-src 'self'; frame-ancestors 'none'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
-              - key: 'X-Content-Type-Options'
-                value: 'nosniff'
-              - key: 'X-Frame-Options'
-                value: 'DENY'
-              - key: 'Referrer-Policy'
-                value: 'strict-origin-when-cross-origin'
-              - key: 'Permissions-Policy'
-                value: 'geolocation=(), camera=(), microphone=(), payment=(), usb=(), interest-cohort=()'
-      Tags:
-        - Key: project
-          Value: !Ref ProjectTag
-        - Key: environment
-          Value: !If [HasEnvironmentTag, !Ref EnvironmentTag, !Ref EnvironmentName]
-
-  AmplifyBranch:
-    Type: AWS::Amplify::Branch
-    Properties:
-      AppId: !GetAtt AmplifyApp.AppId
-      BranchName: main
-      EnableAutoBuild: false
-      Stage: !If [IsProduction, PRODUCTION, DEVELOPMENT]
-      Tags:
-        - Key: project
-          Value: !Ref ProjectTag
-        - Key: environment
-          Value: !If [HasEnvironmentTag, !Ref EnvironmentTag, !Ref EnvironmentName]
-
-  # ---------------------------------------------------------------------------
   # Rol de despliegue de mínimo privilegio, asumido por OIDC desde deploy.yml.
+  # production: solo el job de deploy.yml de main en el GitHub Environment production (con revisores).
+  # preview: el job de deploy.yml en el GitHub Environment preview, desde cualquier ref del mismo
+  #          repositorio (pull requests y main). GitHub no emite tokens OIDC a pull requests de forks.
   # ---------------------------------------------------------------------------
   DeployRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub 'gh-poc-deploy-${EnvironmentName}'
-      Description: !Sub 'Despliegue manual en Amplify (${EnvironmentName}) desde GitHub Actions por OIDC (emisor ${GitHubIssuerUrl}).'
+      Description: !Sub 'Despliegue en Amplify Gen 3 (${EnvironmentName}) desde GitHub Actions por OIDC (emisor ${GitHubIssuerUrl}).'
       MaxSessionDuration: !Ref MaxSessionDurationSeconds
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -217,172 +136,80 @@ Resources:
             Principal:
               Federated: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
             Action: sts:AssumeRoleWithWebIdentity
-            Condition:
-              StringEquals: !If
-                - IsProduction
-                - token.actions.githubusercontent.com:aud: !Ref GitHubAudience
+            Condition: !If
+              - IsProduction
+              - StringEquals:
+                  token.actions.githubusercontent.com:aud: !Ref GitHubAudience
                   token.actions.githubusercontent.com:sub: !Sub 'repo:${GitHubOrg}/${GitHubRepo}:environment:${GitHubEnvironmentName}'
                   token.actions.githubusercontent.com:repository_owner_id: !Ref GitHubRepositoryOwnerId
                   token.actions.githubusercontent.com:repository_id: !Ref GitHubRepositoryId
                   token.actions.githubusercontent.com:job_workflow_ref: !Sub '${GitHubOrg}/${GitHubRepo}/.github/workflows/deploy.yml@${GitHubProtectedRef}'
                   token.actions.githubusercontent.com:environment: !Ref GitHubEnvironmentName
                   token.actions.githubusercontent.com:ref: !Ref GitHubProtectedRef
-                - token.actions.githubusercontent.com:aud: !Ref GitHubAudience
+              - StringEquals:
+                  token.actions.githubusercontent.com:aud: !Ref GitHubAudience
                   token.actions.githubusercontent.com:sub: !Sub 'repo:${GitHubOrg}/${GitHubRepo}:environment:${GitHubEnvironmentName}'
                   token.actions.githubusercontent.com:repository_owner_id: !Ref GitHubRepositoryOwnerId
                   token.actions.githubusercontent.com:repository_id: !Ref GitHubRepositoryId
-                  token.actions.githubusercontent.com:job_workflow_ref: !Sub '${GitHubOrg}/${GitHubRepo}/.github/workflows/deploy.yml@${GitHubProtectedRef}'
                   token.actions.githubusercontent.com:environment: !Ref GitHubEnvironmentName
+                StringLike:
+                  token.actions.githubusercontent.com:job_workflow_ref: !Sub '${GitHubOrg}/${GitHubRepo}/.github/workflows/deploy.yml@refs/*'
       Policies:
-        - PolicyName: amplify-despliegue-manual
+        - PolicyName: amplifygen3-despliegue-prebuilt
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Sid: CrearEIniciarDespliegue
+              - Sid: DesplegarEnElEntorno
                 Effect: Allow
                 Action:
-                  - amplify:CreateDeployment
-                  - amplify:StartDeployment
-                Resource: !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${AmplifyApp.AppId}/branches/${AmplifyBranch.BranchName}'
-              - Sid: LeerAplicacion
+                  - amplifygen3:CreateDeployment
+                  - amplifygen3:GetEnvironment
+                  - amplifygen3:ListDeploymentsForEnvironment
+                  - amplifygen3:ListEnvironmentVariables
+                Resource: !Sub 'arn:${AWS::Partition}:amplifygen3:${AWS::Region}:${AWS::AccountId}:app/${AmplifyAppName}/environment/${EnvironmentName}'
+              - Sid: ConsultarDespliegues
                 Effect: Allow
-                Action: amplify:GetApp
-                Resource: !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${AmplifyApp.AppId}'
-              - Sid: ConsultarEstado
+                Action: amplifygen3:GetDeployment
+                Resource: !Sub 'arn:${AWS::Partition}:amplifygen3:${AWS::Region}:${AWS::AccountId}:app/${AmplifyAppName}/environment/${EnvironmentName}/deployment/*'
+              - Sid: LeerApp
+                Effect: Allow
+                Action: amplifygen3:GetApp
+                Resource: !Sub 'arn:${AWS::Partition}:amplifygen3:${AWS::Region}:${AWS::AccountId}:app/${AmplifyAppName}'
+              # Justificación (Requirement 4.11, docs/05-oidc-iam.md): CreateSourceUpload y GetSourceUpload
+              # no admiten permisos a nivel de recurso en la Service Authorization Reference de amplifygen3,
+              # por eso usan "*". Solo crean y leen la carga temporal del ZIP; el despliegue sigue limitado
+              # al entorno por CreateDeployment.
+              - Sid: CargarSalidaCompilada
                 Effect: Allow
                 Action:
-                  - amplify:GetJob
-                  - amplify:ListJobs
-                Resource: !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${AmplifyApp.AppId}/branches/${AmplifyBranch.BranchName}/jobs/*'
+                  - amplifygen3:CreateSourceUpload
+                  - amplifygen3:GetSourceUpload
+                Resource: '*'
+              # Defensa en profundidad: el rol nunca crea ni borra apps, ni toca datos, firewall o IAM.
+              - Sid: DenegarAccionesFueraDeAlcance
+                Effect: Deny
+                Action:
+                  - amplifygen3:CreateApp
+                  - amplifygen3:DeleteApp
+                  - amplifygen3:UpdateApp
+                  - amplifygen3:CreateEnvironment
+                  - amplifygen3:DeleteEnvironment
+                  - amplifygen3:UpdateEnvironment
+                  - amplifygen3:PutEnvironmentVariables
+                  - amplifygen3:DeleteEnvironmentVariables
+                  - amplifygen3:Connect
+                  - amplifygen3:GetApiKey
+                  - amplifygen3:AssociateWebACL
+                  - amplifygen3:DisassociateWebACL
+                  - amplifygen3:DeleteBackendFromApp
+                  - amplifygen3:UpdateAccessControl
+                  - amplifygen3:DisableAccessControl
+                Resource: '*'
       Tags:
         - Key: project
           Value: !Ref ProjectTag
         - Key: environment
           Value: !If [HasEnvironmentTag, !Ref EnvironmentTag, !Ref EnvironmentName]
-
-  # ---------------------------------------------------------------------------
-  # Firewall_Amplify: Web ACL de ámbito CLOUDFRONT (us-east-1) asociado a la app.
-  # ---------------------------------------------------------------------------
-  WebAcl:
-    Type: AWS::WAFv2::WebACL
-    Properties:
-      Name: !Sub 'gh-amplify-poc-${EnvironmentName}'
-      Scope: CLOUDFRONT
-      Description: !Sub 'Firewall de Amplify, entorno ${EnvironmentName}'
-      DefaultAction:
-        Allow: {}
-      VisibilityConfig:
-        CloudWatchMetricsEnabled: true
-        SampledRequestsEnabled: true
-        MetricName: !Sub 'gh-amplify-poc-${EnvironmentName}'
-      Rules:
-        - Name: GeoAllowOnlyConfiguredCountries
-          Priority: 5
-          Action: { Block: {} }
-          Statement:
-            NotStatement:
-              Statement:
-                GeoMatchStatement:
-                  CountryCodes: !Split [',', !Ref WafAllowedCountries]
-          VisibilityConfig:
-            CloudWatchMetricsEnabled: true
-            SampledRequestsEnabled: true
-            MetricName: geo-allow-list
-        - Name: AWSManagedRulesAmazonIpReputationList
-          Priority: 10
-          OverrideAction: !If [IsBlockMode, { None: {} }, { Count: {} }]
-          Statement:
-            ManagedRuleGroupStatement:
-              VendorName: AWS
-              Name: AWSManagedRulesAmazonIpReputationList
-          VisibilityConfig:
-            CloudWatchMetricsEnabled: true
-            SampledRequestsEnabled: true
-            MetricName: ip-reputation
-        - Name: AWSManagedRulesCommonRuleSet
-          Priority: 20
-          OverrideAction: !If [IsBlockMode, { None: {} }, { Count: {} }]
-          Statement:
-            ManagedRuleGroupStatement:
-              VendorName: AWS
-              Name: AWSManagedRulesCommonRuleSet
-              RuleActionOverrides: !If
-                - HasExcluded0
-                - - Name: !Select [0, !Split [',', !Sub '${WafExcludedRules},,,']]
-                    ActionToUse: { Count: {} }
-                  - !If
-                    - HasExcluded1
-                    - Name: !Select [1, !Split [',', !Sub '${WafExcludedRules},,,']]
-                      ActionToUse: { Count: {} }
-                    - !Ref AWS::NoValue
-                  - !If
-                    - HasExcluded2
-                    - Name: !Select [2, !Split [',', !Sub '${WafExcludedRules},,,']]
-                      ActionToUse: { Count: {} }
-                    - !Ref AWS::NoValue
-                - !Ref AWS::NoValue
-          VisibilityConfig:
-            CloudWatchMetricsEnabled: true
-            SampledRequestsEnabled: true
-            MetricName: common-rule-set
-        - Name: AWSManagedRulesKnownBadInputsRuleSet
-          Priority: 30
-          OverrideAction: !If [IsBlockMode, { None: {} }, { Count: {} }]
-          Statement:
-            ManagedRuleGroupStatement:
-              VendorName: AWS
-              Name: AWSManagedRulesKnownBadInputsRuleSet
-          VisibilityConfig:
-            CloudWatchMetricsEnabled: true
-            SampledRequestsEnabled: true
-            MetricName: known-bad-inputs
-        - Name: RateLimitPerIp
-          Priority: 40
-          Action: !If [IsBlockMode, { Block: {} }, { Count: {} }]
-          Statement:
-            RateBasedStatement:
-              Limit: !Ref WafRateLimitThreshold
-              EvaluationWindowSec: !Ref WafRateLimitWindowSeconds
-              AggregateKeyType: IP
-          VisibilityConfig:
-            CloudWatchMetricsEnabled: true
-            SampledRequestsEnabled: true
-            MetricName: rate-limit-per-ip
-      Tags:
-        - Key: project
-          Value: !Ref ProjectTag
-        - Key: environment
-          Value: !If [HasEnvironmentTag, !Ref EnvironmentTag, !Ref EnvironmentName]
-
-  WebAclAssociation:
-    Type: AWS::WAFv2::WebACLAssociation
-    Properties:
-      ResourceArn: !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${AmplifyApp.AppId}'
-      WebACLArn: !GetAtt WebAcl.Arn
-
-  # Registro_WAF: el nombre debe empezar por aws-waf-logs-.
-  WafLogGroup:
-    Type: AWS::Logs::LogGroup
-    Properties:
-      LogGroupName: !Sub 'aws-waf-logs-gh-amplify-poc-${EnvironmentName}'
-      RetentionInDays: !Ref WafLogRetentionDays
-      Tags:
-        - Key: project
-          Value: !Ref ProjectTag
-        - Key: environment
-          Value: !If [HasEnvironmentTag, !Ref EnvironmentTag, !Ref EnvironmentName]
-
-  WafLogging:
-    Type: AWS::WAFv2::LoggingConfiguration
-    Properties:
-      ResourceArn: !GetAtt WebAcl.Arn
-      LogDestinationConfigs:
-        - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WafLogGroup}'
-      RedactedFields:
-        - SingleHeader:
-            Name: authorization
-        - SingleHeader:
-            Name: cookie
 
   # ---------------------------------------------------------------------------
   # Topico_Notificaciones y Alarmas_Seguridad.
@@ -430,31 +257,11 @@ Resources:
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
 
-  BlockedRequestsAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: !Sub 'gh-amplify-poc-${EnvironmentName}-waf-blocked-requests'
-      AlarmDescription: Pico de solicitudes bloqueadas por el Firewall_Amplify.
-      Namespace: AWS/WAFV2
-      MetricName: BlockedRequests
-      Dimensions:
-        - Name: WebACL
-          Value: !Sub 'gh-amplify-poc-${EnvironmentName}'
-        - Name: Rule
-          Value: ALL
-      Statistic: Sum
-      Period: !Ref BlockedRequestsAlarmPeriodSeconds
-      EvaluationPeriods: 1
-      Threshold: !Ref BlockedRequestsAlarmThreshold
-      ComparisonOperator: GreaterThanThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: [!Ref NotificationTopic]
-
   DeniedRoleActionsFilter:
     Type: AWS::Logs::MetricFilter
     Properties:
       LogGroupName: !Ref CloudTrailLogGroupName
-      FilterPattern: !Sub '{ ($.errorCode = "AccessDenied*" || $.errorCode = "*UnauthorizedOperation" || $.errorCode = "InvalidIdentityToken") && (($.eventSource = "sts.amazonaws.com" && $.eventName = "AssumeRoleWithWebIdentity" && $.requestParameters.roleArn = "${DeployRole.Arn}") || ($.eventSource = "amplify.amazonaws.com" && $.userIdentity.sessionContext.sessionIssuer.arn = "${DeployRole.Arn}")) }'
+      FilterPattern: !Sub '{ ($.errorCode = "AccessDenied*" || $.errorCode = "*UnauthorizedOperation" || $.errorCode = "InvalidIdentityToken") && (($.eventSource = "sts.amazonaws.com" && $.eventName = "AssumeRoleWithWebIdentity" && $.requestParameters.roleArn = "${DeployRole.Arn}") || ($.eventSource = "amplify*" && $.userIdentity.sessionContext.sessionIssuer.arn = "${DeployRole.Arn}")) }'
       MetricTransformations:
         - MetricNamespace: !Sub 'GhAmplifyPoc/${EnvironmentName}'
           MetricName: DeniedDeployRoleActions
@@ -510,15 +317,6 @@ Outputs:
   DeployRoleArn:
     Description: Copiar al secret AWS_ROLE_ARN del GitHub Environment.
     Value: !GetAtt DeployRole.Arn
-  AmplifyAppId:
-    Description: Copiar al secret AMPLIFY_APP_ID del GitHub Environment.
-    Value: !GetAtt AmplifyApp.AppId
-  AmplifyBranchName:
-    Description: Copiar a la variable AMPLIFY_BRANCH_NAME del GitHub Environment.
-    Value: !GetAtt AmplifyBranch.BranchName
   NotificationTopicArn:
-    Description: Tópico SNS de las Alarmas_Seguridad.
+    Description: Tópico SNS de las Alarmas_Seguridad (firewall.yaml lo recibe como parámetro).
     Value: !Ref NotificationTopic
-  WebAclArn:
-    Description: Web ACL del Firewall_Amplify (usado por verify-waf.sh).
-    Value: !GetAtt WebAcl.Arn

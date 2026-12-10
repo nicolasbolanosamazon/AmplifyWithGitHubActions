@@ -23,7 +23,7 @@ const SAFE_WORKFLOW = [
   '      - uses: ./.github/workflows/deploy.yml',
   '      - run: npm run build',
   '        env:',
-  '          VITE_COMMIT_SHA: ${{ github.sha }}',
+  '          NEXT_PUBLIC_COMMIT_SHA: ${{ github.sha }}',
 ].join('\n');
 
 describe('detectUnsafeWorkflowPatterns', () => {
@@ -35,7 +35,8 @@ describe('detectUnsafeWorkflowPatterns', () => {
     ['pull_request_target', 'on:\n  ' + 'pull_request' + '_target:'],
     ['set-x', '      - run: set ' + '-x'],
     ['unpinned-action', '      - uses: actions/checkout@' + 'v4'],
-    ['vite-secret', '          VITE_API_KEY: ${{ ' + 'secrets.' + 'FOO }}'],
+    ['public-env-secret', '          NEXT_PUBLIC_API_KEY: ${{ ' + 'secrets.' + 'FOO }}'],
+    ['public-env-secret', '          VITE_API_KEY: ${{ ' + 'vars.' + 'FOO }}'],
     ['printenv', '      - run: ' + 'print' + 'env'],
     ['static-aws-keys', '          AWS_' + 'SECRET_ACCESS_KEY: x'],
   ])('detecta %s', (rule, snippet) => {
