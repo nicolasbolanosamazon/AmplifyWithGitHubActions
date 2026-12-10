@@ -4,7 +4,7 @@ Completa esta lista antes de desplegar la infraestructura ([03](03-despliegue-in
 
 ## Cuentas
 
-- Una cuenta de AWS, para ambos entornos. Para producción real usa cuentas separadas (ver [14](14-migracion-repositorio-cliente.md)).
+- Una cuenta de AWS para ambos entornos. Para producción real usa cuentas separadas (ver [05](05-oidc-iam.md) y [14](14-migracion-repositorio-cliente.md)).
 - Una cuenta de GitHub con permisos de administración sobre el repositorio. El repositorio piloto es **público**, por lo que Environments con revisores, rulesets, CodeQL, secret scanning, push protection, dependency review y Dependabot no tienen costo de plan.
 - Un buzón de correo que reciba las alarmas (`<NOTIFICATION_EMAIL>`). Se admiten hasta 3.
 
@@ -12,24 +12,30 @@ Completa esta lista antes de desplegar la infraestructura ([03](03-despliegue-in
 
 | Herramienta | Uso |
 |---|---|
-| Node.js 22.23.4 (`.nvmrc`) | Pruebas, build y scripts. Node 20 ya no tiene soporte |
-| AWS CLI v2 | Despliegue de IaC y verificaciones |
-| `jq` | Lo usan `deploy-iac.sh` y `verify-waf.sh` |
+| Node.js 24.22.1 (`.nvmrc`) | Pruebas, build y scripts. Amplify Gen 3 ejecuta Node.js 24 |
+| AWS CLI v2 reciente, con el subcomando `aws amplifygen3` | Crear la app, desplegar la IaC y verificar. Comprueba con `aws amplifygen3 help` |
+| `jq` | Lo usa `deploy-iac.sh` |
 | `bash` 3.2 o superior | Scripts de `infra/scripts/` (compatibles con macOS) |
 | `cfn-lint` y `cfn-guard` | Los usa `validate.sh` |
 | GitHub CLI (`gh`), opcional | Cargar Secrets y Variables desde la terminal |
+
+Si `aws amplifygen3 help` falla, actualiza la AWS CLI v2 con el [instalador oficial](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html). El job `deploy` del pipeline hace la misma comprobación y actualiza la CLI del runner si hace falta.
 
 ## Permisos de la persona operadora
 
 Usa **credenciales administrativas temporales** (perfil o SSO), nunca claves de larga duración ni las del pipeline. Necesitas crear y modificar:
 
 - IAM: proveedor OIDC y roles con nombre (el script usa `CAPABILITY_NAMED_IAM`).
-- CloudFormation, Amplify, WAFv2 (ámbito `CLOUDFRONT`), CloudWatch y CloudWatch Logs, SNS, CloudTrail y S3.
+- CloudFormation, CloudWatch y CloudWatch Logs, SNS, CloudTrail y S3. Para el firewall propio opcional, además WAFv2 (ámbito `CLOUDFRONT`).
+- Amplify Gen 3: la política administrada `AmplifyGen3ServiceAccess` que indica la guía de Amplify para quien crea y administra la app (`aws amplifygen3 create`, `app edit`, `app delete`). Revisa la guía vigente antes de asignarla.
+
+Esta política es **solo para la persona operadora**. El rol del pipeline no la tiene: usa los permisos mínimos de [05](05-oidc-iam.md).
 
 Comprueba la identidad antes de empezar:
 
 ```bash
 aws sts get-caller-identity
+aws amplifygen3 help
 ```
 
 ## Configuración de GitHub
@@ -50,28 +56,31 @@ Ruta: **Settings > Rules > Rulesets > New ruleset > New branch ruleset**.
 
 ### 2. Environments protegidos
 
-Ruta: **Settings > Environments > New environment**. Crea dos con estos nombres exactos: `test` y `production`.
+Ruta: **Settings > Environments > New environment**. Crea dos con estos nombres exactos: `preview` y `production`. Son los mismos nombres que los entornos de Amplify y los que usan los roles IAM en su condición `sub`.
 
-Para `production`:
+**`preview`** (recibe pull requests y `main`):
+
+1. En **Deployment branches and tags**, elige **No restriction** (sin restricción de ramas). Los pull requests despliegan desde sus propias ramas y GitHub rechazaría el job si el Environment limitara el despliegue a `main`.
+2. No necesita revisores.
+3. La seguridad de este entorno no depende de la rama. Depende de que el rol de `preview` solo pueda desplegar en el entorno `preview`, de que el workflow solo despliegue pull requests del mismo repositorio (no forks ni Dependabot) y de que GitHub no emita token OIDC a forks.
+
+**`production`**:
 
 1. **Required reviewers:** añade a las personas o equipos que aprobarán (hasta 6).
 2. Marca **Prevent self-review**.
 3. En **Deployment branches and tags**, elige **Selected branches and tags** y añade solo `main`.
 
-Para `test`: en **Deployment branches and tags**, elige **Selected branches and tags** y añade solo `main`. No necesita revisores.
-
 ### 3. Secrets y Variables, siempre a nivel de Environment
 
-Ruta: **Settings > Environments > `<ENTORNO>` > Environment secrets / Environment variables**. Hazlo en `test` y en `production`, con los valores de cada uno.
+Ruta: **Settings > Environments > `<ENTORNO>` > Environment secrets / Environment variables**. Hazlo en `preview` y en `production`, con los valores de cada uno.
 
 | Tipo | Nombre | Valor de ejemplo |
 |---|---|---|
-| Secret | `AWS_ROLE_ARN` | `arn:aws:iam::<ACCOUNT_ID>:role/gh-poc-deploy-test` (o `...-production`) |
-| Secret | `AMPLIFY_APP_ID` | `<APP_ID>` |
+| Secret | `AWS_ROLE_ARN` | `arn:aws:iam::<ACCOUNT_ID>:role/gh-poc-deploy-preview` (o `...-production`) |
 | Variable | `AWS_REGION` | `<AWS_REGION>` |
-| Variable | `AMPLIFY_BRANCH_NAME` | `main` |
+| Variable | `AMPLIFY_APP_NAME` | `tienda-ficticia-poc` |
 
-No crees Secrets ni Variables a nivel de repositorio (Settings > Secrets and variables > Actions debe quedar vacío). Los valores salen de las salidas de los stacks; ver [03](03-despliegue-infraestructura.md).
+No crees Secrets ni Variables a nivel de repositorio (Settings > Secrets and variables > Actions debe quedar vacío). El ARN sale de la salida `DeployRoleArn` de cada stack; ver [03](03-despliegue-infraestructura.md). Ya no existen `AMPLIFY_APP_ID` ni `AMPLIFY_BRANCH_NAME`.
 
 ### 4. Permisos del GITHUB_TOKEN y workflows de colaboradores externos
 
@@ -105,7 +114,8 @@ Ruta: **Settings > Code security** (en algunos planes aparece como Advanced Secu
 ## Comprobación final
 
 - [ ] `aws sts get-caller-identity` responde con tu identidad temporal.
-- [ ] Los Environments `test` y `production` existen y limitan los despliegues a `main`.
+- [ ] `aws amplifygen3 help` muestra la ayuda del subcomando.
+- [ ] Los Environments `preview` y `production` existen. `preview` sin restricción de ramas; `production` solo `main`, con revisores y **Prevent self-review**.
 - [ ] El ruleset de `main` está activo.
 - [ ] Settings > Actions > General tiene permisos de solo lectura.
 - [ ] Settings > Code security muestra secret scanning y push protection activos.
