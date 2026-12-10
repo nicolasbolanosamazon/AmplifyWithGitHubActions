@@ -40,7 +40,7 @@ case "${KIND}" in
     TEMPLATE="environment"; STACK="gh-amplify-poc-${ENV_NAME}-environment"
     REQUIRED=(GitHubOrg GitHubRepo GitHubRepositoryOwnerId GitHubRepositoryId NotificationEmails CloudTrailLogGroupName)
     FILE_PARAMS=(EnvironmentName GitHubEnvironmentName GitHubIssuerUrl GitHubAudience GitHubProtectedRef
-      MaxSessionDurationSeconds WafRuleActionMode WafRateLimitThreshold WafRateLimitWindowSeconds WafExcludedRules
+      MaxSessionDurationSeconds WafRuleActionMode WafAllowedCountries WafRateLimitThreshold WafRateLimitWindowSeconds WafExcludedRules
       WafLogRetentionDays BlockedRequestsAlarmThreshold BlockedRequestsAlarmPeriodSeconds RoleAnomalyAlarmThreshold
       RoleAnomalyAlarmPeriodSeconds ProjectTag EnvironmentTag)
     ALLOWED=("${REQUIRED[@]}" "${FILE_PARAMS[@]}") ;;

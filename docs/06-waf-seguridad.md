@@ -37,24 +37,27 @@ El Web ACL tiene acción por defecto `Allow` y estas reglas, evaluadas por prior
 
 | Prioridad | Regla | Qué cubre | Motivo |
 |---|---|---|---|
+| 5 | `GeoAllowOnlyConfiguredCountries` | Solicitudes cuyo país de origen no está en `WafAllowedCountries` (por defecto `CO` y `US`). | Reduce la superficie expuesta: solo se atiende tráfico de los países previstos. |
 | 10 | `AWSManagedRulesAmazonIpReputationList` | Direcciones IP con mala reputación (bots, escáneres, fuentes de ataque conocidas). | Corta tráfico malicioso conocido antes de evaluar el contenido. |
 | 20 | `AWSManagedRulesCommonRuleSet` | Amenazas web comunes (OWASP): cuerpos y cabeceras anómalos, inyecciones, rutas peligrosas. | Línea base de protección de capa 7. |
 | 30 | `AWSManagedRulesKnownBadInputsRuleSet` | Patrones de entrada ya explotados (por ejemplo, Log4j). | Bloquea cargas útiles de vulnerabilidades conocidas. |
 | 40 | `RateLimitPerIp` | Más solicitudes de las permitidas desde una misma IP en la ventana. | Frena abuso, fuerza bruta y picos de un solo origen. |
 
-Las tres reglas administradas usan `OverrideAction`: `None` (aplican su acción, que es bloquear) en modo BLOCK, y `Count` en modo COUNT. La regla de tasa usa `Block` o `Count` según el modo.
+Las tres reglas administradas usan `OverrideAction`: `None` (aplican su acción, que es bloquear) en modo BLOCK, y `Count` en modo COUNT. La regla de tasa usa `Block` o `Count` según el modo. La regla geográfica usa siempre `Block`.
 
 ### Diferencias entre entornos
 
 | Parámetro | `test` | `production` |
 |---|---|---|
 | `WafRuleActionMode` | `COUNT` (cuenta y registra, no bloquea) | `BLOCK` (bloquea con HTTP 403) |
+| `WafAllowedCountries` (regla geográfica, siempre `BLOCK`) | `CO,US` | `CO,US` |
 | `WafRateLimitThreshold` | 2000 | 1000 |
 | `WafRateLimitWindowSeconds` | 300 (por defecto) | 300 (por defecto) |
 | `WafLogRetentionDays` | 30 | 90 |
 | `BlockedRequestsAlarmThreshold` | 100 | 50 |
 | `RoleAnomalyAlarmThreshold` | 5 | 3 |
 
+La regla geográfica se evalúa primero (prioridad 5). En ambos entornos bloquea con HTTP 403 lo que no venga de los países permitidos, aunque `test` tenga `WafRuleActionMode` en `COUNT`. Para cambiar la lista, edite `WafAllowedCountries` en `infra/parameters/<entorno>.json` (códigos ISO 3166-1 alfa-2 en mayúsculas, separados por comas y sin espacios) y vuelva a desplegar el entorno. Limitaciones: la geolocalización se basa en la IP, de modo que las personas que usen una VPN o roaming fuera de los países permitidos quedan bloqueadas, y los runners de GitHub no tienen país garantizado, lo que puede afectar a la Verificacion_Postdespliegue. Como las solicitudes bloqueadas por país suman a `BlockedRequests`, la alarma de solicitudes bloqueadas puede activarse con más frecuencia.
 El umbral de producción es menor o igual al de pruebas. Los grupos de reglas y las exclusiones deben ser los mismos en ambos entornos. Solo varían modo, umbrales y retención.
 
 ## 3. Cómo ajustar el firewall

@@ -60,7 +60,8 @@ Marque cada casilla cuando pueda **verificarla**. Las secciones de detalle está
 ## Firewall de Amplify (AWS WAF) y modos
 
 - [ ] El Web ACL de ámbito `CLOUDFRONT` en `us-east-1` está asociado a la app de cada entorno.
-- [ ] Están las reglas IP reputation (10), Common rule set (20), Known bad inputs (30) y `RateLimitPerIp` (40).
+- [ ] Están la regla geográfica (5), IP reputation (10), Common rule set (20), Known bad inputs (30) y `RateLimitPerIp` (40).
+- [ ] `WafAllowedCountries` solo lista los países previstos (por defecto `CO` y `US`) y `verify-waf.sh` lo confirma.
 - [ ] `test` opera en `COUNT` durante la validación y `production` en `BLOCK`.
 - [ ] Umbral de tasa de producción (1000) menor o igual al de pruebas (2000).
 - [ ] Hay un **registro escrito** de la revisión de solicitudes contadas antes de pasar a `BLOCK` y antes de promover.

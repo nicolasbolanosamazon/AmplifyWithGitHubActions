@@ -79,6 +79,7 @@ Cada ejecución crea la app y la rama `main` de Amplify, el rol de despliegue, e
 | Parámetro | `test` | `production` |
 |---|---|---|
 | `WafRuleActionMode` | `COUNT` | `BLOCK` |
+| `WafAllowedCountries` | `CO,US` | `CO,US` |
 | `WafRateLimitThreshold` | 2000 | 1000 |
 | `WafRateLimitWindowSeconds` | 300 | 300 |
 | `WafLogRetentionDays` | 30 | 90 |
