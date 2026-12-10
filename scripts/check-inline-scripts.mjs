@@ -18,7 +18,7 @@ function attr(tag, name) {
 
 export function findInlineScripts(html) {
   const found = [];
-  const re = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+  const re = /<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi;
   for (const m of String(html ?? '').matchAll(re)) {
     const tag = m[1];
     if (attr(tag, 'src') !== null) continue;
